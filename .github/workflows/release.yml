@@ -22,25 +22,14 @@ jobs:
       - name: Preuzmi kod iz repozitorija
         uses: actions/checkout@v4
 
-      - name: Instaliraj Linux sistemske pakete za Tauri i Tesseract
+      - name: Instaliraj Linux sistemske pakete za Tauri
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev tesseract-ocr
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Postavi Rust
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Pripremi Tesseract OCR i jezične modele (HR, SR, MK, BG, RU, UA)
-        shell: bash
-        run: |
-          mkdir -p src-tauri/binaries
-          mkdir -p src-tauri/tessdata
-          
-          # Preuzimanje jezičnih modela za OCR (tessdata_fast)
-          for lang in hrv srp mkd bul rus ukr; do
-            curl -L "https://github.com{lang}.traineddata" -o "src-tauri/tessdata/${lang}.traineddata"
-          done
 
       - name: Kompajliraj VektorPDF aplikaciju
         uses: tauri-apps/tauri-action@v0
@@ -55,9 +44,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: VektorPDF-Windows-Portable
-          path: |
-            src-tauri/target/release/vektor-pdf.exe
-            src-tauri/tessdata/
+          path: src-tauri/target/release/vektor-pdf.exe
 
       - name: Objavi Linux Pakete (.AppImage i .deb)
         if: matrix.platform == 'ubuntu-22.04'
