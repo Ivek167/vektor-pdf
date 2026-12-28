@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use lopdf::{Document, Object, ObjectId};
+use lopdf::{Document, Encoding, Object, ObjectId};
 use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::path::{Path, PathBuf};
@@ -199,14 +199,10 @@ fn otvori_tessdata_mapu() -> Result<String, String> {
 fn tesseract_slika_u_pdf(tesseract_bin: &Path, tessdata_dir: &Option<PathBuf>, slika_putanja: &Path, izlaz_bez_ekst: &Path, jezik: &str) -> Result<(), String> {
     let mut cmd = Command::new(tesseract_bin);
     cmd.arg(slika_putanja).arg(izlaz_bez_ekst);
-    if let Some(td) = tessdata_dir {
-        cmd.arg("--tessdata-dir").arg(td);
-        cmd.env("TESSDATA_PREFIX", td);
-    }
+    if let Some(td) = tessdata_dir { cmd.arg("--tessdata-dir").arg(td); cmd.env("TESSDATA_PREFIX", td); }
     cmd.arg("-l").arg(jezik).arg("pdf");
     let izlaz = cmd.output().map_err(|e| format!("Greška pri pokretanju Tesseracta: {}", e))?;
-    if izlaz.status.success() { Ok(()) }
-    else { Err(format!("Tesseract greška: {}", String::from_utf8_lossy(&izlaz.stderr))) }
+    if izlaz.status.success() { Ok(()) } else { Err(format!("Tesseract greška: {}", String::from_utf8_lossy(&izlaz.stderr))) }
 }
 
 #[tauri::command]
@@ -234,15 +230,14 @@ fn pokreni_ocr(ulazna_putanja: String, izlazna_putanja_bez_ekstenzije: String, j
                     for (_, obj_ref) in xobjs.iter() {
                         if let Ok(xid) = obj_ref.as_reference() {
                             if let Ok(stream) = doc.get_object(xid).and_then(Object::as_stream) {
-                                let is_img = stream.dict.get(b"Subtype").and_then(Object::as_name).map(|n| n == b"Image").unwrap_or(false);
-                                if is_img && stream.dict.get(b"Filter").and_then(Object::as_name).unwrap_or(b"") == b"DCTDecode" {
+                                if stream.dict.get(b"Subtype").and_then(Object::as_name).map(|n| n == b"Image").unwrap_or(false)
+                                    && stream.dict.get(b"Filter").and_then(Object::as_name).unwrap_or(b"") == b"DCTDecode" {
                                     let img_p = temp_dir.join(format!("str_{}.jpg", br_str));
                                     let pdf_baza = temp_dir.join(format!("ocr_{}", br_str));
                                     if std::fs::write(&img_p, &stream.content).is_ok() {
                                         tesseract_slika_u_pdf(&tesseract_bin, &tessdata_dir, &img_p, &pdf_baza, &jezik)?;
                                         ocr_pdf_stranice.push(format!("{}.pdf", pdf_baza.to_string_lossy()));
-                                        pronadjena_slika = true;
-                                        break;
+                                        pronadjena_slika = true; break;
                                     }
                                 }
                             }
@@ -251,10 +246,7 @@ fn pokreni_ocr(ulazna_putanja: String, izlazna_putanja_bez_ekstenzije: String, j
                 }
             }
         }
-        if !pronadjena_slika {
-            let _ = std::fs::remove_dir_all(&temp_dir);
-            return Err(format!("Stranica {} nije standardni JPEG sken.", br_str));
-        }
+        if !pronadjena_slika { let _ = std::fs::remove_dir_all(&temp_dir); return Err(format!("Stranica {} nije standardni JPEG sken.", br_str)); }
     }
     let konacni_pdf = format!("{}.pdf", izlazna_putanja_bez_ekstenzije);
     if ocr_pdf_stranice.len() == 1 { std::fs::copy(&ocr_pdf_stranice[0], &konacni_pdf).map_err(|e| e.to_string())?; }
@@ -262,7 +254,6 @@ fn pokreni_ocr(ulazna_putanja: String, izlazna_putanja_bez_ekstenzije: String, j
     let _ = std::fs::remove_dir_all(&temp_dir);
     Ok("OCR cijelog PDF dokumenta je uspješno završen!".into())
 }
-
 fn preslovi_tekst(tekst: &str, jezik: &str) -> String {
     let mut rezultat = String::with_capacity(tekst.len());
     let znakovi: Vec<char> = tekst.chars().collect();
@@ -343,25 +334,6 @@ fn preslovi_tekst(tekst: &str, jezik: &str) -> String {
     rezultat
 }
 
-fn dekodiraj_pdf_string(bytes: &[u8]) -> String {
-    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
-        let u16_niz: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-        return String::from_utf16_lossy(&u16_niz);
-    }
-    if bytes.len() >= 2 && bytes.len() % 2 == 0 && bytes.iter().step_by(2).any(|&b| b == 0x04) {
-        let u16_niz: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-        return String::from_utf16_lossy(&u16_niz);
-    }
-    bytes.iter().map(|&b| match b {
-        0x80 => 'Ђ', 0x81 => 'Ѓ', 0x83 => 'ѓ', 0x8A => 'Љ', 0x8C => 'Њ', 0x8D => 'Ќ', 0x8E => 'Ћ', 0x8F => 'Џ',
-        0x90 => 'ђ', 0x9A => 'љ', 0x9C => 'њ', 0x9D => 'ќ', 0x9E => 'ћ', 0x9F => 'џ', 0xA1 => 'Ў', 0xA2 => 'ў',
-        0xA3 => 'Ј', 0xA5 => 'Ґ', 0xA8 => 'Ё', 0xAA => 'Є', 0xAF => 'Ї', 0xB2 => 'І', 0xB3 => 'і', 0xB4 => 'ґ',
-        0xB8 => 'ё', 0xBA => 'є', 0xBC => 'ј', 0xBD => 'Ѕ', 0xBE => 'ѕ', 0xBF => 'ї',
-        0xC0..=0xDF => char::from_u32(0x0410 + (b - 0xC0) as u32).unwrap_or('?'),
-        0xE0..=0xFF => char::from_u32(0x0430 + (b - 0xE0) as u32).unwrap_or('?'),
-        _ => b as char,
-    }).collect()
-}
 fn tekst_u_gid_bajtove(tekst: &str, font_bytes: &[u8]) -> Vec<u8> {
     let mut izlaz = Vec::with_capacity(tekst.len() * 2);
     if let Ok(face) = ttf_parser::Face::parse(font_bytes, 0) {
@@ -372,65 +344,6 @@ fn tekst_u_gid_bajtove(tekst: &str, font_bytes: &[u8]) -> Vec<u8> {
     }
     izlaz
 }
-
-fn procitaj_tounicode_mapu(doc: &Document, font_obj_id: ObjectId) -> (HashMap<u32, String>, usize) {
-    let mut mapa = HashMap::new();
-    let mut bajt_sirina = 2;
-    if let Ok(font_dict) = doc.get_object(font_obj_id).and_then(Object::as_dict) {
-        if let Ok(tu_id) = font_dict.get(b"ToUnicode").and_then(Object::as_reference) {
-            if let Ok(stream) = doc.get_object(tu_id).and_then(Object::as_stream) {
-                if let Ok(raw) = stream.decompressed_content() {
-                    let s = String::from_utf8_lossy(&raw);
-                    let hex_u_str = |h: &str| -> String {
-                        let cisto = h.trim_matches(|c| c == '<' || c == '>');
-                        let u16s: Vec<u16> = (0..cisto.len()).step_by(4)
-                            .filter_map(|i| cisto.get(i..i+4).and_then(|sub| u16::from_str_radix(sub, 16).ok()))
-                            .collect();
-                        String::from_utf16_lossy(&u16s)
-                    };
-                    for linija in s.lines() {
-                        let d: Vec<&str> = linija.trim().split_whitespace().collect();
-                        if d.len() == 2 && d[0].starts_with('<') && d[1].starts_with('<') {
-                            let k_str = d[0].trim_matches(|c| c == '<' || c == '>');
-                            bajt_sirina = (k_str.len() / 2).max(1);
-                            if let Ok(k) = u32::from_str_radix(k_str, 16) { mapa.insert(k, hex_u_str(d[1])); }
-                        } else if d.len() == 3 && d[0].starts_with('<') && d[1].starts_with('<') && d[2].starts_with('<') {
-                            let s_str = d[0].trim_matches(|c| c == '<' || c == '>');
-                            bajt_sirina = (s_str.len() / 2).max(1);
-                            if let (Ok(start), Ok(end)) = (u32::from_str_radix(s_str, 16), u32::from_str_radix(d[1].trim_matches(|c| c == '<' || c == '>'), 16)) {
-                                let bazni = hex_u_str(d[2]);
-                                if let Some(prvi_znak) = bazni.chars().next() {
-                                    for (idx, code) in (start..=end).enumerate() {
-                                        if let Some(ch) = char::from_u32(prvi_znak as u32 + idx as u32) { mapa.insert(code, ch.to_string()); }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    (mapa, bajt_sirina)
-}
-
-fn dekodiraj_s_mapom(bytes: &[u8], info: &(HashMap<u32, String>, usize)) -> String {
-    let (mapa, sirina) = info;
-    if !mapa.is_empty() {
-        let mut res = String::new();
-        if *sirina == 2 && bytes.len() % 2 == 0 {
-            for c in bytes.chunks_exact(2) {
-                if let Some(v) = mapa.get(&(u16::from_be_bytes([c[0], c[1]]) as u32)) { res.push_str(v); }
-            }
-            return res;
-        } else if *sirina == 1 {
-            for &b in bytes { if let Some(v) = mapa.get(&(b as u32)) { res.push_str(v); } }
-            return res;
-        }
-    }
-    dekodiraj_pdf_string(bytes)
-}
-
 fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, Vec<u8>) {
     let font_bytes = dohvati_bajtove_fonta(naziv_fonta);
     let mut f_dict = lopdf::Dictionary::new();
@@ -477,40 +390,42 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
     let stranice: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
 
     for (_, page_id) in stranice {
-        let mut mape_fontova: HashMap<Vec<u8>, (HashMap<u32, String>, usize)> = HashMap::new();
+        let mut font_encodings: HashMap<Vec<u8>, Encoding> = HashMap::new();
         let mut lista_font_idova = Vec::new();
-        if let Ok(page_dict) = doc.get_object(page_id).and_then(Object::as_dict) {
-            if let Ok(res) = page_dict.get(b"Resources").and_then(Object::as_dict) {
-                if let Ok(fonts) = res.get(b"Font").and_then(Object::as_dict) {
-                    for (k, v) in fonts.iter() { if let Ok(fid) = v.as_reference() { lista_font_idova.push((k.clone(), fid)); } }
-                }
+        if let Ok(fonts) = doc.get_page_fonts(page_id) {
+            for (ime, font_dict) in fonts {
+                if let Ok(enc) = font_dict.get_font_encoding(&doc) { font_encodings.insert(ime.clone(), enc); }
+                lista_font_idova.push(ime);
             }
         }
-        for (k, fid) in &lista_font_idova { mape_fontova.insert(k.clone(), procitaj_tounicode_mapu(&doc, *fid)); }
         if let Ok(page_dict) = doc.get_object_mut(page_id).and_then(Object::as_dict_mut) {
             if let Ok(res) = page_dict.get_mut(b"Resources").and_then(Object::as_dict_mut) {
                 if let Ok(fonts) = res.get_mut(b"Font").and_then(Object::as_dict_mut) {
-                    for (k, _) in &lista_font_idova { fonts.set(k.clone(), Object::Reference(novi_font_id)); }
+                    for k in &lista_font_idova { fonts.set(k.clone(), Object::Reference(novi_font_id)); }
                 }
             }
         }
         if let Ok(mut content) = doc.get_and_decode_page_content(page_id) {
-            let prazna_mapa = (HashMap::new(), 2);
-            let mut aktivna_mapa = &prazna_mapa;
+            let zadani_enc = Encoding::OneByteEncoding(lopdf::encodings::WIN_ANSI_ENCODING);
+            let mut aktivni_enc = &zadani_enc;
             for op in &mut content.operations {
                 if op.operator == "Tf" {
-                    if let Some(Object::Name(ime)) = op.operands.first() { aktivna_mapa = mape_fontova.get(ime).unwrap_or(&prazna_mapa); }
+                    if let Some(Object::Name(ime)) = op.operands.first() { aktivni_enc = font_encodings.get(ime).unwrap_or(&zadani_enc); }
                 } else if op.operator == "Tj" || op.operator == "'" || op.operator == "\"" {
                     if let Some(Object::String(bytes, fmt)) = op.operands.last_mut() {
-                        let lat = preslovi_tekst(&dekodiraj_s_mapom(bytes, aktivna_mapa), &jezik);
-                        *bytes = tekst_u_gid_bajtove(&lat, &font_bytes); *fmt = lopdf::StringFormat::Hexadecimal;
+                        if let Ok(orig) = Document::decode_text(aktivni_enc, bytes) {
+                            let lat = preslovi_tekst(&orig, &jezik);
+                            *bytes = tekst_u_gid_bajtove(&lat, &font_bytes); *fmt = lopdf::StringFormat::Hexadecimal;
+                        }
                     }
                 } else if op.operator == "TJ" {
                     if let Some(Object::Array(arr)) = op.operands.first_mut() {
                         for item in arr.iter_mut() {
                             if let Object::String(bytes, fmt) = item {
-                                let lat = preslovi_tekst(&dekodiraj_s_mapom(bytes, aktivna_mapa), &jezik);
-                                *bytes = tekst_u_gid_bajtove(&lat, &font_bytes); *fmt = lopdf::StringFormat::Hexadecimal;
+                                if let Ok(orig) = Document::decode_text(aktivni_enc, bytes) {
+                                    let lat = preslovi_tekst(&orig, &jezik);
+                                    *bytes = tekst_u_gid_bajtove(&lat, &font_bytes); *fmt = lopdf::StringFormat::Hexadecimal;
+                                }
                             }
                         }
                     }
