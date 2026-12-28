@@ -322,27 +322,37 @@ fn tekst_u_gid_bajtove(tekst: &str, font_bytes: &[u8]) -> Vec<u8> {
     izlaz
 }
 
-fn procitaj_tounicode_mapu(doc: &Document, font_obj_id: ObjectId) -> HashMap<u16, String> {
+fn procitaj_tounicode_mapu(doc: &Document, font_obj_id: ObjectId) -> (HashMap<u32, String>, usize) {
     let mut mapa = HashMap::new();
+    let mut bajt_sirina = 2;
     if let Ok(font_dict) = doc.get_object(font_obj_id).and_then(Object::as_dict) {
         if let Ok(tu_id) = font_dict.get(b"ToUnicode").and_then(Object::as_reference) {
             if let Ok(stream) = doc.get_object(tu_id).and_then(Object::as_stream) {
                 if let Ok(raw) = stream.decompressed_content() {
                     let s = String::from_utf8_lossy(&raw);
+                    let hex_u_str = |h: &str| -> String {
+                        let cisto = h.trim_matches(|c| c == '<' || c == '>');
+                        let u16s: Vec<u16> = (0..cisto.len()).step_by(4)
+                            .filter_map(|i| cisto.get(i..i+4).and_then(|sub| u16::from_str_radix(sub, 16).ok()))
+                            .collect();
+                        String::from_utf16_lossy(&u16s)
+                    };
                     for linija in s.lines() {
-                        let l = linija.trim();
-                        if l.starts_with('<') && l.ends_with('>') {
-                            let dijelovi: Vec<&str> = l.split_whitespace().collect();
-                            if dijelovi.len() == 2 {
-                                let k = u16::from_str_radix(dijelovi[0].trim_matches(|c| c == '<' || c == '>'), 16).unwrap_or(0);
-                                let v_hex = dijelovi[1].trim_matches(|c| c == '<' || c == '>');
-                                let mut u16s = Vec::new();
-                                for i in (0..v_hex.len()).step_by(4) {
-                                    if i + 4 <= v_hex.len() {
-                                        if let Ok(val) = u16::from_str_radix(&v_hex[i..i+4], 16) { u16s.push(val); }
+                        let d: Vec<&str> = linija.trim().split_whitespace().collect();
+                        if d.len() == 2 && d[0].starts_with('<') && d[1].starts_with('<') {
+                            let k_str = d[0].trim_matches(|c| c == '<' || c == '>');
+                            bajt_sirina = (k_str.len() / 2).max(1);
+                            if let Ok(k) = u32::from_str_radix(k_str, 16) { mapa.insert(k, hex_u_str(d[1])); }
+                        } else if d.len() == 3 && d[0].starts_with('<') && d[1].starts_with('<') && d[2].starts_with('<') {
+                            let s_str = d[0].trim_matches(|c| c == '<' || c == '>');
+                            bajt_sirina = (s_str.len() / 2).max(1);
+                            if let (Ok(start), Ok(end)) = (u32::from_str_radix(s_str, 16), u32::from_str_radix(d[1].trim_matches(|c| c == '<' || c == '>'), 16)) {
+                                let bazni = hex_u_str(d[2]);
+                                if let Some(prvi_znak) = bazni.chars().next() {
+                                    for (idx, code) in (start..=end).enumerate() {
+                                        if let Some(ch) = char::from_u32(prvi_znak as u32 + idx as u32) { mapa.insert(code, ch.to_string()); }
                                     }
                                 }
-                                if !u16s.is_empty() { mapa.insert(k, String::from_utf16_lossy(&u16s)); }
                             }
                         }
                     }
@@ -350,18 +360,22 @@ fn procitaj_tounicode_mapu(doc: &Document, font_obj_id: ObjectId) -> HashMap<u16
             }
         }
     }
-    mapa
+    (mapa, bajt_sirina)
 }
 
-fn dekodiraj_s_mapom(bytes: &[u8], mapa: &HashMap<u16, String>) -> String {
-    if !mapa.is_empty() && bytes.len() % 2 == 0 {
+fn dekodiraj_s_mapom(bytes: &[u8], info: &(HashMap<u32, String>, usize)) -> String {
+    let (mapa, sirina) = info;
+    if !mapa.is_empty() {
         let mut res = String::new();
-        for c in bytes.chunks_exact(2) {
-            let k = u16::from_be_bytes([c[0], c[1]]);
-            if let Some(val) = mapa.get(&k) { res.push_str(val); }
-            else if let Some(ch) = char::from_u32(k as u32) { res.push(ch); }
+        if *sirina == 2 && bytes.len() % 2 == 0 {
+            for c in bytes.chunks_exact(2) {
+                if let Some(v) = mapa.get(&(u16::from_be_bytes([c[0], c[1]]) as u32)) { res.push_str(v); }
+            }
+            return res;
+        } else if *sirina == 1 {
+            for &b in bytes { if let Some(v) = mapa.get(&(b as u32)) { res.push_str(v); } }
+            return res;
         }
-        return res;
     }
     dekodiraj_pdf_string(bytes)
 }
@@ -373,40 +387,25 @@ fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, Vec<
     let font_file_id = doc.add_object(lopdf::Stream::new(f_dict, font_bytes.to_vec()));
 
     let mut desc = lopdf::Dictionary::new();
-    desc.set("Type", "FontDescriptor");
-    desc.set("FontName", naziv_fonta);
-    desc.set("Flags", 32);
+    desc.set("Type", "FontDescriptor"); desc.set("FontName", naziv_fonta); desc.set("Flags", 32);
     desc.set("FontBBox", vec![(-1000).into(), (-300).into(), 2000.into(), 1200.into()]);
-    desc.set("ItalicAngle", 0);
-    desc.set("Ascent", 900);
-    desc.set("Descent", -250);
-    desc.set("CapHeight", 700);
-    desc.set("StemV", 80);
-    desc.set("FontFile2", font_file_id);
+    desc.set("ItalicAngle", 0); desc.set("Ascent", 900); desc.set("Descent", -250);
+    desc.set("CapHeight", 700); desc.set("StemV", 80); desc.set("FontFile2", font_file_id);
     let desc_id = doc.add_object(Object::Dictionary(desc));
 
     let mut cid_info = lopdf::Dictionary::new();
-    cid_info.set("Registry", Object::string_literal("Adobe"));
-    cid_info.set("Ordering", Object::string_literal("Identity"));
-    cid_info.set("Supplement", 0);
-
+    cid_info.set("Registry", Object::string_literal("Adobe")); cid_info.set("Ordering", Object::string_literal("Identity")); cid_info.set("Supplement", 0);
     let mut cid_font = lopdf::Dictionary::new();
-    cid_font.set("Type", "Font");
-    cid_font.set("Subtype", "CIDFontType2");
-    cid_font.set("BaseFont", naziv_fonta);
-    cid_font.set("CIDSystemInfo", Object::Dictionary(cid_info));
-    cid_font.set("FontDescriptor", desc_id);
-    cid_font.set("CIDToGIDMap", "Identity");
-    cid_font.set("DW", 550);
+    cid_font.set("Type", "Font"); cid_font.set("Subtype", "CIDFontType2"); cid_font.set("BaseFont", naziv_fonta);
+    cid_font.set("CIDSystemInfo", Object::Dictionary(cid_info)); cid_font.set("FontDescriptor", desc_id);
+    cid_font.set("CIDToGIDMap", "Identity"); cid_font.set("DW", 550);
     let cid_font_id = doc.add_object(Object::Dictionary(cid_font));
 
     let mut cmap = String::from("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n");
     if let Ok(face) = ttf_parser::Face::parse(font_bytes, 0) {
         let mut parovi = Vec::new();
         for code in 0x0020u32..=0x0250u32 {
-            if let Some(ch) = char::from_u32(code) {
-                if let Some(gid) = face.glyph_index(ch) { parovi.push(format!("<{:04X}> <{:04X}>", gid.0, code)); }
-            }
+            if let Some(ch) = char::from_u32(code) { if let Some(gid) = face.glyph_index(ch) { parovi.push(format!("<{:04X}> <{:04X}>", gid.0, code)); } }
         }
         for chunk in parovi.chunks(100) { cmap.push_str(&format!("{} beginbfchar\n{}\nendbfchar\n", chunk.len(), chunk.join("\n"))); }
     }
@@ -414,11 +413,8 @@ fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, Vec<
     let to_unicode_id = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), cmap.into_bytes()));
 
     let mut type0 = lopdf::Dictionary::new();
-    type0.set("Type", "Font");
-    type0.set("Subtype", "Type0");
-    type0.set("BaseFont", naziv_fonta);
-    type0.set("Encoding", "Identity-H");
-    type0.set("DescendantFonts", vec![Object::Reference(cid_font_id)]);
+    type0.set("Type", "Font"); type0.set("Subtype", "Type0"); type0.set("BaseFont", naziv_fonta);
+    type0.set("Encoding", "Identity-H"); type0.set("DescendantFonts", vec![Object::Reference(cid_font_id)]);
     type0.set("ToUnicode", to_unicode_id);
     (doc.add_object(Object::Dictionary(type0)), font_bytes.to_vec())
 }
@@ -430,15 +426,12 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
     let stranice: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
 
     for (_, page_id) in stranice {
-        let mut mape_fontova: HashMap<Vec<u8>, HashMap<u16, String>> = HashMap::new();
+        let mut mape_fontova: HashMap<Vec<u8>, (HashMap<u32, String>, usize)> = HashMap::new();
         let mut lista_font_idova = Vec::new();
-
         if let Ok(page_dict) = doc.get_object(page_id).and_then(Object::as_dict) {
             if let Ok(res) = page_dict.get(b"Resources").and_then(Object::as_dict) {
                 if let Ok(fonts) = res.get(b"Font").and_then(Object::as_dict) {
-                    for (k, v) in fonts.iter() {
-                        if let Ok(fid) = v.as_reference() { lista_font_idova.push((k.clone(), fid)); }
-                    }
+                    for (k, v) in fonts.iter() { if let Ok(fid) = v.as_reference() { lista_font_idova.push((k.clone(), fid)); } }
                 }
             }
         }
@@ -451,7 +444,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
             }
         }
         if let Ok(mut content) = doc.get_and_decode_page_content(page_id) {
-            let prazna_mapa = HashMap::new();
+            let prazna_mapa = (HashMap::new(), 2);
             let mut aktivna_mapa = &prazna_mapa;
             for op in &mut content.operations {
                 if op.operator == "Tf" {
@@ -459,16 +452,14 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
                 } else if op.operator == "Tj" || op.operator == "'" || op.operator == "\"" {
                     if let Some(Object::String(bytes, fmt)) = op.operands.last_mut() {
                         let lat = preslovi_tekst(&dekodiraj_s_mapom(bytes, aktivna_mapa), &jezik);
-                        *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
-                        *fmt = lopdf::StringFormat::Hexadecimal;
+                        *bytes = tekst_u_gid_bajtove(&lat, &font_bytes); *fmt = lopdf::StringFormat::Hexadecimal;
                     }
                 } else if op.operator == "TJ" {
                     if let Some(Object::Array(arr)) = op.operands.first_mut() {
                         for item in arr.iter_mut() {
                             if let Object::String(bytes, fmt) = item {
                                 let lat = preslovi_tekst(&dekodiraj_s_mapom(bytes, aktivna_mapa), &jezik);
-                                *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
-                                *fmt = lopdf::StringFormat::Hexadecimal;
+                                *bytes = tekst_u_gid_bajtove(&lat, &font_bytes); *fmt = lopdf::StringFormat::Hexadecimal;
                             }
                         }
                     }
