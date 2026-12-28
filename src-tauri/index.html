@@ -71,14 +71,15 @@
     <div class="box">
       <button class="sec" onclick="odaberiPdfZaOcr()">Odaberi skenirani PDF</button>
       <p id="infoOcr" style="color:var(--muted); font-size:13px;">Nijedan dokument nije odabran.</p>
-      <div style="display:flex; gap:8px; margin-bottom:12px;">
+      <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
+        <button class="sec" onclick="uveziTraineddata()">📥 Uvezi .traineddata</button>
         <button class="sec" onclick="otvoriTessdataMapu()">📁 Otvori mapu tessdata</button>
         <button class="sec" onclick="osvjeziOcrJezike()">🔄 Osvježi jezike</button>
       </div>
-      <label>Dostupni jezici (odaberi s popisa ili dodaj u polje ispod):</label>
+      <label>Dostupni jezici (odaberi s popisa ili spoji više jezika znakom +):</label>
       <div style="display:flex; gap:8px;">
         <select id="listaOcrJezika" style="margin-bottom:8px;"></select>
-        <button class="sec" style="height:38px; margin-top:6px;" onclick="dodajJezikUPolje()">+ Dodaj</button>
+        <button class="sec" style="height:38px; margin-top:6px; white-space:nowrap;" onclick="dodajJezikUPolje()">+ Spoji jezik</button>
       </div>
       <label>Aktivni jezik / kombinacija za OCR (npr. <b>hrv</b> ili <b>hrv+eng</b>):</label>
       <input type="text" id="jezikOcr" value="hrv" placeholder="npr. hrv ili hrv+eng+deu" />
@@ -177,17 +178,15 @@
       catch (e) { postaviStatus('Greška: ' + e); }
     }
 
-    // 3. OCR (DINAMIČKI JEZICI)
+    // 3. OCR (UVOZ I DINAMIČKI JEZICI)
     let pdfOcr = '', pdfCir = '';
     async function osvjeziOcrJezike() {
       try {
         const jezici = await invoke('dohvati_dostupne_ocr_jezike');
         const sel = document.getElementById('listaOcrJezika');
-        if (jezici.length === 0) {
-          sel.innerHTML = '<option value="hrv">Nema pronađenih jezika (provjeri tessdata)</option>';
-        } else {
-          sel.innerHTML = jezici.map(j => `<option value="${j}">${j}</option>`).join('');
-        }
+        sel.innerHTML = jezici.length === 0
+          ? '<option value="hrv">Nema pronađenih jezika (uvezi .traineddata)</option>'
+          : jezici.map(j => `<option value="${j}">${j}</option>`).join('');
       } catch (e) { console.error(e); }
     }
     function dodajJezikUPolje() {
@@ -195,6 +194,15 @@
       const polje = document.getElementById('jezikOcr');
       if (!polje.value.trim()) polje.value = odabrani;
       else if (!polje.value.split('+').includes(odabrani)) polje.value += '+' + odabrani;
+    }
+    async function uveziTraineddata() {
+      const sel = await open({ multiple: true, filters: [{ name: 'Tesseract Jezik', extensions: ['traineddata'] }] });
+      if (!sel) return;
+      for (const putanja of (Array.isArray(sel) ? sel : [sel])) {
+        try { postaviStatus(await invoke('uvezi_ocr_jezik', { izvornaPutanja: putanja })); }
+        catch (e) { postaviStatus('Greška: ' + e); }
+      }
+      osvjeziOcrJezike();
     }
     async function otvoriTessdataMapu() {
       try { postaviStatus(await invoke('otvori_tessdata_mapu')); }
@@ -229,13 +237,11 @@
       if (!out) return;
       postaviStatus('Pretvaranje ćirilice u novi PDF u tijeku, pričekajte...');
       try {
-        const msg = await invoke('preslovi_pdf_u_novi_pdf', {
-          ulaznaPutanja: pdfCir,
-          izlaznaPutanja: out,
+        postaviStatus(await invoke('preslovi_pdf_u_novi_pdf', {
+          ulaznaPutanja: pdfCir, izlaznaPutanja: out,
           jezik: document.getElementById('jezikCirilica').value,
           odabraniFont: document.getElementById('fontCirilica').value
-        });
-        postaviStatus(msg);
+        }));
       } catch (e) { postaviStatus('Greška: ' + e); }
     }
   </script>
