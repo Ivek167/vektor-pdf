@@ -1,1 +1,16 @@
+[package]
+name = "vektor-pdf"
+version = "0.1.0"
+description = "Portable PDF alat"
+authors = ["VektorPDF"]
+edition = "2021"
 
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+lopdf = "0.34"
