@@ -1,1 +1,37 @@
+{
+  "$schema": "https://tauri.app",
+  "productName": "VektorPDF",
+  "version": "0.1.0",
+  "identifier": "com.vektorpdf.app",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "VektorPDF - Portable PDF Alat",
+        "width": 1000,
+        "height": 720,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "linux": {
+      "deb": {
+        "depends": ["tesseract-ocr"]
+      }
+    }
+  }
+}
 
