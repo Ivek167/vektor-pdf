@@ -28,7 +28,7 @@
     button.primary { background: var(--accent); color: #fff; border: none; padding: 10px 18px; border-radius: 6px; font-weight: 600; cursor: pointer; }
     button.primary:hover { background: var(--accent-hover); }
     button.sec { background: var(--input); color: var(--text); border: 1px solid var(--border); padding: 8px 14px; border-radius: 6px; cursor: pointer; }
-    input, select, textarea { width: 100%; background: var(--input); color: var(--text); border: 1px solid var(--border); padding: 10px; border-radius: 6px; margin-top: 6px; margin-bottom: 14px; }
+    input, select { width: 100%; background: var(--input); color: var(--text); border: 1px solid var(--border); padding: 10px; border-radius: 6px; margin-top: 6px; margin-bottom: 14px; }
     .file-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--input); border-radius: 6px; margin-bottom: 6px; font-size: 13px; }
     #status { position: fixed; bottom: 0; left: 0; right: 0; padding: 10px 24px; background: var(--card); border-top: 1px solid var(--border); font-size: 13px; color: var(--accent); }
   </style>
@@ -43,7 +43,7 @@
     <button class="tab active" onclick="otvoriTab(0)">1. Spajanje PDF-ova</button>
     <button class="tab" onclick="otvoriTab(1)">2. Stranice (Preslagivanje/Izdvajanje)</button>
     <button class="tab" onclick="otvoriTab(2)">3. OCR (Pretraživi PDF)</button>
-    <button class="tab" onclick="otvoriTab(3)">4. Ćirilica → Latinica</button>
+    <button class="tab" onclick="otvoriTab(3)">4. Ćirilica → Novi PDF</button>
   </div>
 
   <!-- TAB 1: SPAJANJE -->
@@ -65,6 +65,7 @@
       <button class="primary" onclick="izvrsiUredjenjeStranica()">Spremi novi PDF</button>
     </div>
   </div>
+
   <!-- TAB 3: OCR -->
   <div class="panel">
     <div class="box">
@@ -83,7 +84,7 @@
     </div>
   </div>
 
-  <!-- TAB 4: ĆIRILICA -> LATINICA -->
+  <!-- TAB 4: ĆIRILICA -> NOVI PDF -->
   <div class="panel">
     <div class="box">
       <button class="sec" onclick="odaberiPdfZaCirilica()">Odaberi PDF na ćirilici</button>
@@ -96,12 +97,18 @@
         <option value="rus">Ruska ćirilica</option>
         <option value="ukr">Ukrajinska ćirilica</option>
       </select>
-      <button class="primary" onclick="izvrsiPreslovljavanje()">Pretvori u latinicu</button>
-      <textarea id="rezultatCirilica" rows="8" placeholder="Ovdje će se pojaviti tekst na latinici..."></textarea>
-      <button class="sec" onclick="kopirajTekst()">Kopiraj tekst</button>
+      <label>Odaberi open-source font za novi PDF:</label>
+      <select id="fontCirilica">
+        <option value="LiberationSans">Liberation Sans (Arial stil - preporuka za layout)</option>
+        <option value="LiberationSerif">Liberation Serif (Times New Roman stil)</option>
+        <option value="NotoSans">Noto Sans (moderan Google font)</option>
+        <option value="NotoSerif">Noto Serif (književni serif font)</option>
+        <option value="DejaVuSans">DejaVu Sans (bogat Unicode sans)</option>
+        <option value="DejaVuSerif">DejaVu Serif (bogat Unicode serif)</option>
+      </select>
+      <button class="primary" onclick="izvrsiPreslovljavanje()">Pretvori i spremi novi PDF</button>
     </div>
   </div>
-
   <div id="status">Spreman za rad.</div>
 
   <script>
@@ -118,6 +125,7 @@
       document.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('active', i === idx));
     }
     const postaviStatus = (msg) => document.getElementById('status').innerText = msg;
+
     // 1. SPAJANJE
     let datotekeSpajanje = [];
     async function dodajPdfoveZaSpajanje() {
@@ -168,7 +176,7 @@
       catch (e) { postaviStatus('Greška: ' + e); }
     }
 
-    // 3. OCR I 4. ĆIRILICA
+    // 3. OCR I 4. ĆIRILICA -> NOVI PDF
     let pdfOcr = '', pdfCir = '';
     async function odaberiPdfZaOcr() {
       const sel = await open({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
@@ -189,17 +197,19 @@
     }
     async function izvrsiPreslovljavanje() {
       if (!pdfCir) return postaviStatus('Odaberite PDF na ćirilici.');
-      postaviStatus('Preslovljavanje u tijeku...');
+      const out = await save({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+      if (!out) return;
+      postaviStatus('Pretvaranje ćirilice u novi PDF u tijeku, pričekajte...');
       try {
-        document.getElementById('rezultatCirilica').value = await invoke('preslovi_pdf_tekst', { ulaznaPutanja: pdfCir, jezik: document.getElementById('jezikCirilica').value });
-        postaviStatus('Tekst je uspješno pretvoren u latinicu!');
+        const msg = await invoke('preslovi_pdf_u_novi_pdf', {
+          ulaznaPutanja: pdfCir,
+          izlaznaPutanja: out,
+          jezik: document.getElementById('jezikCirilica').value,
+          odabraniFont: document.getElementById('fontCirilica').value
+        });
+        postaviStatus(msg);
       } catch (e) { postaviStatus('Greška: ' + e); }
-    }
-    function kopirajTekst() {
-      navigator.clipboard.writeText(document.getElementById('rezultatCirilica').value);
-      postaviStatus('Tekst je kopiran u međuspremnik!');
     }
   </script>
 </body>
 </html>
-
