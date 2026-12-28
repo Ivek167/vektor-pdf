@@ -202,6 +202,24 @@ fn otvori_tessdata_mapu() -> Result<String, String> {
     { Command::new("xdg-open").arg(&td).spawn().map_err(|e| e.to_string())?; }
     Ok("Mapa 'tessdata' je otvorena!".into())
 }
+#[tauri::command]
+fn uvezi_ocr_jezik(izvorna_putanja: String) -> Result<String, String> {
+    let izvor = PathBuf::from(&izvorna_putanja);
+    let naziv = izvor.file_name().ok_or("Neispravna datoteka.")?;
+    let baza = if let Ok(appimage) = env::var("APPIMAGE") {
+        PathBuf::from(appimage).parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
+    } else if let Ok(exe) = env::current_exe() {
+        exe.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
+    } else {
+        PathBuf::from(".")
+    };
+    let folder = if baza.join("Tesseract-OCR").exists() { baza.join("Tesseract-OCR") } else { baza.join("tesseract-ocr") };
+    let td = folder.join("tessdata");
+    std::fs::create_dir_all(&td).map_err(|e| e.to_string())?;
+    std::fs::copy(&izvor, td.join(naziv)).map_err(|e| format!("Greška pri kopiranju: {}", e))?;
+    Ok(format!("Jezik '{}' je uspješno dodan!", naziv.to_string_lossy()))
+}
+
 
 #[tauri::command]
 fn pokreni_ocr(ulazna_putanja: String, izlazna_putanja_bez_ekstenzije: String, jezik: String) -> Result<String, String> {
@@ -527,8 +545,14 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            dohvati_broj_stranica, spoji_pdfove, uredi_stranice_pdfa,
-            pokreni_ocr, dohvati_dostupne_ocr_jezike, otvori_tessdata_mapu, preslovi_pdf_u_novi_pdf
+            dohvati_broj_stranica,
+            spoji_pdfove,
+            uredi_stranice_pdfa,
+            pokreni_ocr,
+            dohvati_dostupne_ocr_jezike,
+            otvori_tessdata_mapu,
+            uvezi_ocr_jezik,
+            preslovi_pdf_u_novi_pdf
         ])
         .run(tauri::generate_context!())
         .expect("Greška pri pokretanju aplikacije");
