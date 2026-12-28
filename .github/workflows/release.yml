@@ -31,13 +31,15 @@ jobs:
       - name: Postavi Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Instaliraj Tauri v2 CLI i generiraj ikone
+        run: |
+          cargo install tauri-cli --version "^2.0.0"
+          mkdir -p src-tauri/icons
+          python3 -c "import zlib, struct; w=h=32; raw=b''.join(b'\x00'+b'\x0e\xa5\xe9\xff'*w for _ in range(h)); chk=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)); open('src-tauri/icons/icon.png','wb').write(b'\x89PNG\r\n\x1a\n'+chk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chk(b'IDAT',zlib.compress(raw))+chk(b'IEND',b''))"
+          cargo tauri icon src-tauri/icons/icon.png
+
       - name: Kompajliraj VektorPDF aplikaciju
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: .
-          args: ${{ matrix.args }}
+        run: cargo tauri build ${{ matrix.args }}
 
       - name: Objavi Windows Portable (.exe)
         if: matrix.platform == 'windows-latest'
