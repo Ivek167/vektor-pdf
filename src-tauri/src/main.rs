@@ -196,26 +196,77 @@ fn otvori_tessdata_mapu() -> Result<String, String> {
     Ok("Mapa 'tessdata' je otvorena!".into())
 }
 
+fn tesseract_slika_u_pdf(tesseract_bin: &Path, tessdata_dir: &Option<PathBuf>, slika_putanja: &Path, izlaz_bez_ekst: &Path, jezik: &str) -> Result<(), String> {
+    let mut cmd = Command::new(tesseract_bin);
+    cmd.arg(slika_putanja).arg(izlaz_bez_ekst);
+    if let Some(td) = tessdata_dir {
+        cmd.arg("--tessdata-dir").arg(td);
+        cmd.env("TESSDATA_PREFIX", td);
+    }
+    cmd.arg("-l").arg(jezik).arg("pdf");
+    let izlaz = cmd.output().map_err(|e| format!("Greška pri pokretanju Tesseracta: {}", e))?;
+    if izlaz.status.success() { Ok(()) }
+    else { Err(format!("Tesseract greška: {}", String::from_utf8_lossy(&izlaz.stderr))) }
+}
+
 #[tauri::command]
 fn pokreni_ocr(ulazna_putanja: String, izlazna_putanja_bez_ekstenzije: String, jezik: String) -> Result<String, String> {
     let (tesseract_bin, tessdata_dir) = pronadji_tesseract()?;
-    let mut cmd = Command::new(&tesseract_bin);
-    cmd.arg(&ulazna_putanja).arg(&izlazna_putanja_bez_ekstenzije).arg("-l").arg(&jezik).arg("pdf");
-    if let Some(td) = tessdata_dir { cmd.arg("--tessdata-dir").arg(td); }
-
-    let izlaz = cmd.output().map_err(|e| format!("Greška Tesseracta: {}", e))?;
-    if izlaz.status.success() {
-        Ok("OCR uspješno završen! Pretraživi PDF je spremljen.".into())
-    } else {
-        Err(format!("Tesseract greška: {}", String::from_utf8_lossy(&izlaz.stderr)))
+    let ulaz_path = Path::new(&ulazna_putanja);
+    let izlaz_baza = Path::new(&izlazna_putanja_bez_ekstenzije);
+    let ekst = ulaz_path.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+    if ekst != "pdf" {
+        tesseract_slika_u_pdf(&tesseract_bin, &tessdata_dir, ulaz_path, izlaz_baza, &jezik)?;
+        return Ok("OCR slike uspješno završen! Pretraživi PDF je spremljen.".into());
     }
+    let doc = Document::load(&ulazna_putanja).map_err(|e| format!("Greška pri otvaranju PDF-a: {}", e))?;
+    let mut stranice: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
+    stranice.sort_by_key(|(br, _)| *br);
+    let temp_dir = env::temp_dir().join(format!("vektorpdf_ocr_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+    let mut ocr_pdf_stranice: Vec<String> = Vec::new();
+    for (br_str, page_id) in stranice {
+        let mut pronadjena_slika = false;
+        if let Ok(page_dict) = doc.get_object(page_id).and_then(Object::as_dict) {
+            if let Ok(res) = page_dict.get(b"Resources").and_then(Object::as_dict) {
+                if let Ok(xobjs) = res.get(b"XObject").and_then(Object::as_dict) {
+                    for (_, obj_ref) in xobjs.iter() {
+                        if let Ok(xid) = obj_ref.as_reference() {
+                            if let Ok(stream) = doc.get_object(xid).and_then(Object::as_stream) {
+                                let is_img = stream.dict.get(b"Subtype").and_then(Object::as_name).map(|n| n == b"Image").unwrap_or(false);
+                                if is_img && stream.dict.get(b"Filter").and_then(Object::as_name).unwrap_or(b"") == b"DCTDecode" {
+                                    let img_p = temp_dir.join(format!("str_{}.jpg", br_str));
+                                    let pdf_baza = temp_dir.join(format!("ocr_{}", br_str));
+                                    if std::fs::write(&img_p, &stream.content).is_ok() {
+                                        tesseract_slika_u_pdf(&tesseract_bin, &tessdata_dir, &img_p, &pdf_baza, &jezik)?;
+                                        ocr_pdf_stranice.push(format!("{}.pdf", pdf_baza.to_string_lossy()));
+                                        pronadjena_slika = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !pronadjena_slika {
+            let _ = std::fs::remove_dir_all(&temp_dir);
+            return Err(format!("Stranica {} nije standardni JPEG sken.", br_str));
+        }
+    }
+    let konacni_pdf = format!("{}.pdf", izlazna_putanja_bez_ekstenzije);
+    if ocr_pdf_stranice.len() == 1 { std::fs::copy(&ocr_pdf_stranice[0], &konacni_pdf).map_err(|e| e.to_string())?; }
+    else if ocr_pdf_stranice.len() > 1 { spoji_pdfove(ocr_pdf_stranice, konacni_pdf)?; }
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    Ok("OCR cijelog PDF dokumenta je uspješno završen!".into())
 }
 
 fn preslovi_tekst(tekst: &str, jezik: &str) -> String {
     let mut rezultat = String::with_capacity(tekst.len());
     let znakovi: Vec<char> = tekst.chars().collect();
     let n = znakovi.len();
-
     for i in 0..n {
         let c = znakovi[i];
         let v = i + 1 < n && znakovi[i + 1].is_uppercase();
