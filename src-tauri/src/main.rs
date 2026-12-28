@@ -405,29 +405,40 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
                 }
             }
         }
-        if let Ok(mut content) = doc.get_and_decode_page_content(page_id) {
-            let zadani_enc = Encoding::OneByteEncoding(lopdf::encodings::WIN_ANSI_ENCODING);
-            let mut aktivni_enc = &zadani_enc;
+                if let Ok(mut content) = doc.get_and_decode_page_content(page_id) {
+            let mut aktivni_enc: Option<&Encoding> = None;
             for op in &mut content.operations {
                 if op.operator == "Tf" {
-                    if let Some(Object::Name(ime)) = op.operands.first() { aktivni_enc = font_encodings.get(ime).unwrap_or(&zadani_enc); }
+                    if let Some(Object::Name(ime)) = op.operands.first() {
+                        aktivni_enc = font_encodings.get(ime);
+                    }
                 } else if op.operator == "Tj" || op.operator == "'" || op.operator == "\"" {
                     if let Some(Object::String(bytes, fmt)) = op.operands.last_mut() {
-                        if let Ok(orig) = Document::decode_text(aktivni_enc, bytes) {
-                            let lat = preslovi_tekst(&orig, &jezik);
-                            *bytes = tekst_u_gid_bajtove(&lat, &font_bytes); *fmt = lopdf::StringFormat::Hexadecimal;
-                        }
+                        let orig = aktivni_enc
+                            .and_then(|e| Document::decode_text(e, bytes).ok())
+                            .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
+                        let lat = preslovi_tekst(&orig, &jezik);
+                        *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
+                        *fmt = lopdf::StringFormat::Hexadecimal;
                     }
                 } else if op.operator == "TJ" {
                     if let Some(Object::Array(arr)) = op.operands.first_mut() {
                         for item in arr.iter_mut() {
                             if let Object::String(bytes, fmt) = item {
-                                if let Ok(orig) = Document::decode_text(aktivni_enc, bytes) {
-                                    let lat = preslovi_tekst(&orig, &jezik);
-                                    *bytes = tekst_u_gid_bajtove(&lat, &font_bytes); *fmt = lopdf::StringFormat::Hexadecimal;
-                                }
+                                let orig = aktivni_enc
+                                    .and_then(|e| Document::decode_text(e, bytes).ok())
+                                    .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
+                                let lat = preslovi_tekst(&orig, &jezik);
+                                *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
+                                *fmt = lopdf::StringFormat::Hexadecimal;
                             }
                         }
+                    }
+                }
+            }
+            if let Ok(novi_sadrzaj) = content.encode() { let _ = doc.change_page_content(page_id, novi_sadrzaj); }
+        }
+
                     }
                 }
             }
