@@ -2,9 +2,9 @@
   "$schema": "https://tauri.app",
   "productName": "VektorPDF",
   "version": "0.1.0",
-  "identifier": "com.vektorpdf.app",
+  "identifier": "com.vektorpdf.editor",
   "build": {
-    "frontendDist": "../src"
+    "frontendDist": "."
   },
   "app": {
     "withGlobalTauri": true,
@@ -34,4 +34,3 @@
     }
   }
 }
-
