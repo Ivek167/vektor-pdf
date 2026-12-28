@@ -298,31 +298,68 @@ fn preslovi_tekst(tekst: &str, jezik: &str) -> String {
     }
     rezultat
 }
-fn dekodiraj_pdf_string(bytes: &[u8]) -> String {
-    if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
-        let u16_niz: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-        return String::from_utf16_lossy(&u16_niz);
+fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, Vec<u8>) {
+    let font_bytes = dohvati_bajtove_fonta(naziv_fonta);
+    let mut f_dict = lopdf::Dictionary::new();
+    f_dict.set("Length1", font_bytes.len() as i64);
+    let font_file_id = doc.add_object(lopdf::Stream::new(f_dict, font_bytes.to_vec()));
+
+    let mut desc = lopdf::Dictionary::new();
+    desc.set("Type", "FontDescriptor");
+    desc.set("FontName", naziv_fonta);
+    desc.set("Flags", 32);
+    desc.set("FontBBox", vec![(-1000).into(), (-300).into(), 2000.into(), 1200.into()]);
+    desc.set("ItalicAngle", 0);
+    desc.set("Ascent", 900);
+    desc.set("Descent", -250);
+    desc.set("CapHeight", 700);
+    desc.set("StemV", 80);
+    desc.set("FontFile2", font_file_id);
+    let desc_id = doc.add_object(Object::Dictionary(desc));
+
+    let mut cid_info = lopdf::Dictionary::new();
+    cid_info.set("Registry", Object::string_literal("Adobe"));
+    cid_info.set("Ordering", Object::string_literal("Identity"));
+    cid_info.set("Supplement", 0);
+
+    let mut cid_font = lopdf::Dictionary::new();
+    cid_font.set("Type", "Font");
+    cid_font.set("Subtype", "CIDFontType2");
+    cid_font.set("BaseFont", naziv_fonta);
+    cid_font.set("CIDSystemInfo", Object::Dictionary(cid_info));
+    cid_font.set("FontDescriptor", desc_id);
+    cid_font.set("CIDToGIDMap", "Identity");
+    cid_font.set("DW", 550);
+    let cid_font_id = doc.add_object(Object::Dictionary(cid_font));
+
+    // ToUnicode CMap za ispravno kopiranje i pretraživanje teksta u novom PDF-u
+    let mut cmap = String::from("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n");
+    if let Ok(face) = ttf_parser::Face::parse(font_bytes, 0) {
+        let mut parovi = Vec::new();
+        for code in 0x0020u32..=0x0250u32 {
+            if let Some(ch) = char::from_u32(code) {
+                if let Some(gid) = face.glyph_index(ch) {
+                    parovi.push(format!("<{:04X}> <{:04X}>", gid.0, code));
+                }
+            }
+        }
+        for chunk in parovi.chunks(100) {
+            cmap.push_str(&format!("{} beginbfchar\n{}\nendbfchar\n", chunk.len(), chunk.join("\n")));
+        }
     }
-    if bytes.len() >= 2 && bytes.len() % 2 == 0 && bytes.iter().step_by(2).any(|&b| b == 0x04) {
-        let u16_niz: Vec<u16> = bytes.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
-        return String::from_utf16_lossy(&u16_niz);
-    }
-    bytes.iter().map(|&b| match b {
-        0x80 => 'Ђ', 0x81 => 'Ѓ', 0x83 => 'ѓ', 0x8A => 'Љ', 0x8C => 'Њ', 0x8D => 'Ќ', 0x8E => 'Ћ', 0x8F => 'Џ',
-        0x90 => 'ђ', 0x9A => 'љ', 0x9C => 'њ', 0x9D => 'ќ', 0x9E => 'ћ', 0x9F => 'џ', 0xA1 => 'Ў', 0xA2 => 'ў',
-        0xA3 => 'Ј', 0xA5 => 'Ґ', 0xA8 => 'Ё', 0xAA => 'Є', 0xAF => 'Ї', 0xB2 => 'І', 0xB3 => 'і', 0xB4 => 'ґ',
-        0xB8 => 'ё', 0xBA => 'є', 0xBC => 'ј', 0xBD => 'Ѕ', 0xBE => 'ѕ', 0xBF => 'ї',
-        0xC0..=0xDF => char::from_u32(0x0410 + (b - 0xC0) as u32).unwrap_or('?'),
-        0xE0..=0xFF => char::from_u32(0x0430 + (b - 0xE0) as u32).unwrap_or('?'),
-        _ => b as char,
-    }).collect()
+    cmap.push_str("endcmap CMapName currentdict /CMap defineresource pop end end");
+    let to_unicode_id = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), cmap.into_bytes()));
+
+    let mut type0 = lopdf::Dictionary::new();
+    type0.set("Type", "Font");
+    type0.set("Subtype", "Type0");
+    type0.set("BaseFont", naziv_fonta);
+    type0.set("Encoding", "Identity-H");
+    type0.set("DescendantFonts", vec![Object::Reference(cid_font_id)]);
+    type0.set("ToUnicode", to_unicode_id);
+    (doc.add_object(Object::Dictionary(type0)), font_bytes.to_vec())
 }
 
-fn kodiraj_utf16be_s_bom(tekst: &str) -> Vec<u8> {
-    let mut izlaz = vec![0xFE, 0xFF];
-    for u in tekst.encode_utf16() { izlaz.extend_from_slice(&u.to_be_bytes()); }
-    izlaz
-}
 
 fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> ObjectId {
     let font_bytes = dohvati_bajtove_fonta(naziv_fonta);
@@ -367,34 +404,110 @@ fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> ObjectId {
 }
 
 #[tauri::command]
-fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezik: String, odabrani_font: String) -> Result<String, String> {
-    let mut doc = Document::load(&ulazna_putanja).map_err(|e| format!("Greška pri otvaranju: {}", e))?;
-    let novi_font_id = ugradi_unicode_font(&mut doc, &odabrani_font);
-    let stranice: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
+fn tekst_u_gid_bajtove(tekst: &str, font_bytes: &[u8]) -> Vec<u8> {
+    let mut izlaz = Vec::with_capacity(tekst.len() * 2);
+    if let Ok(face) = ttf_parser::Face::parse(font_bytes, 0) {
+        for ch in tekst.chars() {
+            let gid = face.glyph_index(ch).or_else(|| face.glyph_index('?')).map(|g| g.0).unwrap_or(0);
+            izlaz.extend_from_slice(&gid.to_be_bytes());
+        }
+    }
+    izlaz
+}
 
-    for (_, page_id) in stranice {
-        if let Ok(page_dict) = doc.get_object_mut(page_id).and_then(Object::as_dict_mut) {
-            if let Ok(res) = page_dict.get_mut(b"Resources").and_then(Object::as_dict_mut) {
-                if let Ok(fonts) = res.get_mut(b"Font").and_then(Object::as_dict_mut) {
-                    let kljucevi: Vec<Vec<u8>> = fonts.iter().map(|(k, _)| k.clone()).collect();
-                    for k in kljucevi { fonts.set(k, Object::Reference(novi_font_id)); }
+fn procitaj_tounicode_mapu(doc: &Document, font_obj_id: ObjectId) -> std::collections::HashMap<u16, String> {
+    let mut mapa = std::collections::HashMap::new();
+    if let Ok(font_dict) = doc.get_object(font_obj_id).and_then(Object::as_dict) {
+        if let Ok(tu_id) = font_dict.get(b"ToUnicode").and_then(Object::as_reference) {
+            if let Ok(stream) = doc.get_object(tu_id).and_then(Object::as_stream) {
+                if let Ok(raw) = stream.decompressed_content() {
+                    let s = String::from_utf8_lossy(&raw);
+                    for linija in s.lines() {
+                        let l = linija.trim();
+                        if l.starts_with('<') && l.ends_with('>') {
+                            let dijelovi: Vec<&str> = l.split_whitespace().collect();
+                            if dijelovi.len() == 2 {
+                                let k = u16::from_str_radix(dijelovi[0].trim_matches(|c| c == '<' || c == '>'), 16).unwrap_or(0);
+                                let v_hex = dijelovi[1].trim_matches(|c| c == '<' || c == '>');
+                                let mut u16s = Vec::new();
+                                for i in (0..v_hex.len()).step_by(4) {
+                                    if i + 4 <= v_hex.len() {
+                                        if let Ok(val) = u16::from_str_radix(&v_hex[i..i+4], 16) { u16s.push(val); }
+                                    }
+                                }
+                                if !u16s.is_empty() { mapa.insert(k, String::from_utf16_lossy(&u16s)); }
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+    mapa
+}
+
+fn dekodiraj_s_mapom(bytes: &[u8], mapa: &std::collections::HashMap<u16, String>) -> String {
+    if !mapa.is_empty() && bytes.len() % 2 == 0 {
+        let mut res = String::new();
+        for c in bytes.chunks_exact(2) {
+            let k = u16::from_be_bytes([c[0], c[1]]);
+            if let Some(val) = mapa.get(&k) { res.push_str(val); }
+            else if let Some(ch) = char::from_u32(k as u32) { res.push(ch); }
+        }
+        return res;
+    }
+    dekodiraj_pdf_string(bytes)
+}
+#[tauri::command]
+fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezik: String, odabrani_font: String) -> Result<String, String> {
+    let mut doc = Document::load(&ulazna_putanja).map_err(|e| format!("Greška pri otvaranju: {}", e))?;
+    let (novi_font_id, font_bytes) = ugradi_unicode_font(&mut doc, &odabrani_font);
+    let stranice: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
+
+    for (_, page_id) in stranice {
+        let mut mape_fontova: std::collections::HashMap<Vec<u8>, std::collections::HashMap<u16, String>> = std::collections::HashMap::new();
+        let mut lista_font_idova = Vec::new();
+
+        if let Ok(page_dict) = doc.get_object(page_id).and_then(Object::as_dict) {
+            if let Ok(res) = page_dict.get(b"Resources").and_then(Object::as_dict) {
+                if let Ok(fonts) = res.get(b"Font").and_then(Object::as_dict) {
+                    for (k, v) in fonts.iter() {
+                        if let Ok(fid) = v.as_reference() { lista_font_idova.push((k.clone(), fid)); }
+                    }
+                }
+            }
+        }
+        for (k, fid) in &lista_font_idova {
+            mape_fontova.insert(k.clone(), procitaj_tounicode_mapu(&doc, *fid));
+        }
+        if let Ok(page_dict) = doc.get_object_mut(page_id).and_then(Object::as_dict_mut) {
+            if let Ok(res) = page_dict.get_mut(b"Resources").and_then(Object::as_dict_mut) {
+                if let Ok(fonts) = res.get_mut(b"Font").and_then(Object::as_dict_mut) {
+                    for (k, _) in &lista_font_idova { fonts.set(k.clone(), Object::Reference(novi_font_id)); }
+                }
+            }
+        }
+
         if let Ok(mut content) = doc.get_and_decode_page_content(page_id) {
+            let prazna_mapa = std::collections::HashMap::new();
+            let mut aktivna_mapa = &prazna_mapa;
             for op in &mut content.operations {
-                if op.operator == "Tj" || op.operator == "'" || op.operator == "\"" {
+                if op.operator == "Tf" {
+                    if let Some(Object::Name(ime)) = op.operands.first() {
+                        aktivna_mapa = mape_fontova.get(ime).unwrap_or(&prazna_mapa);
+                    }
+                } else if op.operator == "Tj" || op.operator == "'" || op.operator == "\"" {
                     if let Some(Object::String(bytes, fmt)) = op.operands.last_mut() {
-                        let lat = preslovi_tekst(&dekodiraj_pdf_string(bytes), &jezik);
-                        *bytes = kodiraj_utf16be_s_bom(&lat);
+                        let lat = preslovi_tekst(&dekodiraj_s_mapom(bytes, aktivna_mapa), &jezik);
+                        *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
                         *fmt = lopdf::StringFormat::Hexadecimal;
                     }
                 } else if op.operator == "TJ" {
                     if let Some(Object::Array(arr)) = op.operands.first_mut() {
                         for item in arr.iter_mut() {
                             if let Object::String(bytes, fmt) = item {
-                                let lat = preslovi_tekst(&dekodiraj_pdf_string(bytes), &jezik);
-                                *bytes = kodiraj_utf16be_s_bom(&lat);
+                                let lat = preslovi_tekst(&dekodiraj_s_mapom(bytes, aktivna_mapa), &jezik);
+                                *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
                                 *fmt = lopdf::StringFormat::Hexadecimal;
                             }
                         }
@@ -408,6 +521,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
     doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
     Ok("Novi latinični PDF je uspješno izrađen i spremljen!".into())
 }
+
 
 fn main() {
     tauri::Builder::default()
