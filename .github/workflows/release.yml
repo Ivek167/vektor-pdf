@@ -26,61 +26,16 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev python-is-python3
 
       - name: Postavi Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Instaliraj Tauri v2 CLI, fontove i ikone
+      - name: Pripremi fontove, ikone i instaliraj Tauri v2 CLI
         run: |
-          mkdir -p dist src-tauri/fonts src-tauri/icons
-          cp src-tauri/index.html dist/
-          python -m pip install --upgrade pip || true
-          python -c "
-          import urllib.request, zipfile, tarfile, shutil, os
-          
-          def dl(u, f):
-              urllib.request.urlretrieve(u, f)
-
-          # 1. DejaVu Sans & Serif
-          dl('https://github.com', 'dv.zip')
-          with zipfile.ZipFile('dv.zip') as z:
-              for m in z.namelist():
-                  if m.endswith('DejaVuSans.ttf') or m.endswith('DejaVuSerif.ttf'):
-                      with open('src-tauri/fonts/' + os.path.basename(m), 'wb') as out:
-                          out.write(z.read(m))
-
-          # 2. Liberation Sans & Serif
-          dl('https://github.com', 'lib.tar.gz')
-          with tarfile.open('lib.tar.gz') as t:
-              for m in t.getmembers():
-                  if m.name.endswith('LiberationSans-Regular.ttf'):
-                      open('src-tauri/fonts/LiberationSans.ttf', 'wb').write(t.extractfile(m).read())
-                  elif m.name.endswith('LiberationSerif-Regular.ttf'):
-                      open('src-tauri/fonts/LiberationSerif.ttf', 'wb').write(t.extractfile(m).read())
-
-          # 3. Noto Sans & Serif
-          dl('https://github.com', 'ns.zip')
-          with zipfile.ZipFile('ns.zip') as z:
-              for m in z.namelist():
-                  if m.endswith('unhinted/ttf/NotoSans-Regular.ttf'):
-                      open('src-tauri/fonts/NotoSans.ttf', 'wb').write(z.read(m))
-          dl('https://github.com', 'nser.zip')
-          with zipfile.ZipFile('nser.zip') as z:
-              for m in z.namelist():
-                  if m.endswith('unhinted/ttf/NotoSerif-Regular.ttf'):
-                      open('src-tauri/fonts/NotoSerif.ttf', 'wb').write(z.read(m))
-          "
+          python setup_assets.py
           cargo install tauri-cli --version "^2.0.0"
-          python -c "import zlib, struct; w=h=32; raw=b''.join(b'\x00'+b'\x0e\xa5\xe9\xff'*w for _ in range(h)); chk=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)); open('src-tauri/icons/icon.png','wb').write(b'\x89PNG\r\n\x1a\n'+chk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chk(b'IDAT',zlib.compress(raw))+chk(b'IEND',b''))"
           cargo tauri icon src-tauri/icons/icon.png
-
-
-
-      - name: Kompajliraj VektorPDF aplikaciju
-        run: cargo tauri build ${{ matrix.args }}
-
-
 
       - name: Kompajliraj VektorPDF aplikaciju
         run: cargo tauri build ${{ matrix.args }}
@@ -100,9 +55,3 @@ jobs:
           path: |
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/deb/*.deb
-
-      - name: Instaliraj Linux sistemske pakete za Tauri
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev python-is-python3
