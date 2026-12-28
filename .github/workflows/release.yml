@@ -1,4 +1,4 @@
-name: Build VektorPDF Portable
+name: Build VektorPDF (Windows & Linux)
 
 on:
   push:
@@ -6,39 +6,64 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-windows:
-    runs-on: windows-latest
+  build-vektorpdf:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: --no-bundle
+          - platform: ubuntu-22.04
+            args: --bundles deb,appimage
+
+    runs-on: ${{ matrix.platform }}
+
     steps:
       - name: Preuzmi kod iz repozitorija
         uses: actions/checkout@v4
 
+      - name: Instaliraj Linux sistemske pakete za Tauri i Tesseract
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev tesseract-ocr
+
       - name: Postavi Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Pripremi Tesseract OCR i jezike (SR, MK, BG, RU, UA, HR)
-        shell: pwsh
+      - name: Pripremi Tesseract OCR i jezične modele (HR, SR, MK, BG, RU, UA)
+        shell: bash
         run: |
-          New-Item -ItemType Directory -Force -Path src-tauri/binaries
-          New-Item -ItemType Directory -Force -Path src-tauri/tessdata
+          mkdir -p src-tauri/binaries
+          mkdir -p src-tauri/tessdata
           
           # Preuzimanje jezičnih modela za OCR (tessdata_fast)
-          $jezici = @("hrv", "srp", "mkd", "bul", "rus", "ukr")
-          foreach ($lang in $jezici) {
-            Invoke-WebRequest -Uri "https://github.com" -OutFile "src-tauri/tessdata/$lang.traineddata"
-          }
+          for lang in hrv srp mkd bul rus ukr; do
+            curl -L "https://github.com{lang}.traineddata" -o "src-tauri/tessdata/${lang}.traineddata"
+          done
 
-      - name: Kompajliraj Tauri aplikaciju
+      - name: Kompajliraj VektorPDF aplikaciju
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: .
-          args: --no-bundle
+          args: ${{ matrix.args }}
 
-      - name: Objavi gotov VektorPDF.exe kao Artifact
+      - name: Objavi Windows Portable (.exe)
+        if: matrix.platform == 'windows-latest'
         uses: actions/upload-artifact@v4
         with:
-          name: VektorPDF-Portable-Windows
+          name: VektorPDF-Windows-Portable
           path: |
             src-tauri/target/release/vektor-pdf.exe
             src-tauri/tessdata/
+
+      - name: Objavi Linux Pakete (.AppImage i .deb)
+        if: matrix.platform == 'ubuntu-22.04'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VektorPDF-Linux-AppImage-Deb
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/deb/*.deb
