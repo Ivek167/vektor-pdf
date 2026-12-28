@@ -71,19 +71,20 @@
     <div class="box">
       <button class="sec" onclick="odaberiPdfZaOcr()">Odaberi skenirani PDF</button>
       <p id="infoOcr" style="color:var(--muted); font-size:13px;">Nijedan dokument nije odabran.</p>
-      <label>Jezik dokumenta za OCR:</label>
-      <select id="jezikOcr">
-        <option value="hrv">Hrvatski (hrv)</option>
-        <option value="srp">Srpski - ćirilica/latinica (srp)</option>
-        <option value="mkd">Makedonski (mkd)</option>
-        <option value="bul">Bugarski (bul)</option>
-        <option value="rus">Ruski (rus)</option>
-        <option value="ukr">Ukrajinski (ukr)</option>
-      </select>
+      <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <button class="sec" onclick="otvoriTessdataMapu()">📁 Otvori mapu tessdata</button>
+        <button class="sec" onclick="osvjeziOcrJezike()">🔄 Osvježi jezike</button>
+      </div>
+      <label>Dostupni jezici (odaberi s popisa ili dodaj u polje ispod):</label>
+      <div style="display:flex; gap:8px;">
+        <select id="listaOcrJezika" style="margin-bottom:8px;"></select>
+        <button class="sec" style="height:38px; margin-top:6px;" onclick="dodajJezikUPolje()">+ Dodaj</button>
+      </div>
+      <label>Aktivni jezik / kombinacija za OCR (npr. <b>hrv</b> ili <b>hrv+eng</b>):</label>
+      <input type="text" id="jezikOcr" value="hrv" placeholder="npr. hrv ili hrv+eng+deu" />
       <button class="primary" onclick="izvrsiOcr()">Pokreni OCR i spremi PDF</button>
     </div>
   </div>
-
   <!-- TAB 4: ĆIRILICA -> NOVI PDF -->
   <div class="panel">
     <div class="box">
@@ -109,6 +110,7 @@
       <button class="primary" onclick="izvrsiPreslovljavanje()">Pretvori i spremi novi PDF</button>
     </div>
   </div>
+
   <div id="status">Spreman za rad.</div>
 
   <script>
@@ -125,7 +127,6 @@
       document.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('active', i === idx));
     }
     const postaviStatus = (msg) => document.getElementById('status').innerText = msg;
-
     // 1. SPAJANJE
     let datotekeSpajanje = [];
     async function dodajPdfoveZaSpajanje() {
@@ -176,21 +177,48 @@
       catch (e) { postaviStatus('Greška: ' + e); }
     }
 
-    // 3. OCR I 4. ĆIRILICA -> NOVI PDF
+    // 3. OCR (DINAMIČKI JEZICI)
     let pdfOcr = '', pdfCir = '';
+    async function osvjeziOcrJezike() {
+      try {
+        const jezici = await invoke('dohvati_dostupne_ocr_jezike');
+        const sel = document.getElementById('listaOcrJezika');
+        if (jezici.length === 0) {
+          sel.innerHTML = '<option value="hrv">Nema pronađenih jezika (provjeri tessdata)</option>';
+        } else {
+          sel.innerHTML = jezici.map(j => `<option value="${j}">${j}</option>`).join('');
+        }
+      } catch (e) { console.error(e); }
+    }
+    function dodajJezikUPolje() {
+      const odabrani = document.getElementById('listaOcrJezika').value;
+      const polje = document.getElementById('jezikOcr');
+      if (!polje.value.trim()) polje.value = odabrani;
+      else if (!polje.value.split('+').includes(odabrani)) polje.value += '+' + odabrani;
+    }
+    async function otvoriTessdataMapu() {
+      try { postaviStatus(await invoke('otvori_tessdata_mapu')); }
+      catch (e) { postaviStatus('Greška: ' + e); }
+    }
+    osvjeziOcrJezike();
+
     async function odaberiPdfZaOcr() {
       const sel = await open({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
       if (sel) { pdfOcr = sel; document.getElementById('infoOcr').innerText = sel.split(/[\\/]/).pop(); }
     }
     async function izvrsiOcr() {
       if (!pdfOcr) return postaviStatus('Odaberite PDF za OCR.');
+      const jezik = document.getElementById('jezikOcr').value.trim();
+      if (!jezik) return postaviStatus('Unesite barem jedan jezik za OCR.');
       const out = await save({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
       if (!out) return;
       const bezEkst = out.replace(/\.pdf$/i, '');
-      postaviStatus('OCR obrada u tijeku, pričekajte...');
-      try { postaviStatus(await invoke('pokreni_ocr', { ulaznaPutanja: pdfOcr, izlaznaPutanjaBezEkstenzije: bezEkst, jezik: document.getElementById('jezikOcr').value })); }
+      postaviStatus(`OCR obrada (${jezik}) u tijeku, pričekajte...`);
+      try { postaviStatus(await invoke('pokreni_ocr', { ulaznaPutanja: pdfOcr, izlaznaPutanjaBezEkstenzije: bezEkst, jezik })); }
       catch (e) { postaviStatus('Greška: ' + e); }
     }
+
+    // 4. ĆIRILICA -> NOVI PDF
     async function odaberiPdfZaCirilica() {
       const sel = await open({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
       if (sel) { pdfCir = sel; document.getElementById('infoCirilica').innerText = sel.split(/[\\/]/).pop(); }
