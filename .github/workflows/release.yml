@@ -1,0 +1,44 @@
+name: Build VektorPDF Portable
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Preuzmi kod iz repozitorija
+        uses: actions/checkout@v4
+
+      - name: Postavi Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Pripremi Tesseract OCR i jezike (SR, MK, BG, RU, UA, HR)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src-tauri/binaries
+          New-Item -ItemType Directory -Force -Path src-tauri/tessdata
+          
+          # Preuzimanje jezičnih modela za OCR (tessdata_fast)
+          $jezici = @("hrv", "srp", "mkd", "bul", "rus", "ukr")
+          foreach ($lang in $jezici) {
+            Invoke-WebRequest -Uri "https://github.com" -OutFile "src-tauri/tessdata/$lang.traineddata"
+          }
+
+      - name: Kompajliraj Tauri aplikaciju
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: .
+          args: --no-bundle
+
+      - name: Objavi gotov VektorPDF.exe kao Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VektorPDF-Portable-Windows
+          path: |
+            src-tauri/target/release/vektor-pdf.exe
+            src-tauri/tessdata/
