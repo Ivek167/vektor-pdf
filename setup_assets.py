@@ -33,6 +33,6 @@ with tarfile.open("lib.tar.gz") as t:
         elif m.name.endswith("LiberationSerif-Regular.ttf"):
             open("src-tauri/fonts/LiberationSerif.ttf", "wb").write(t.extractfile(m).read())
 
-dl("githubusercontent.com", "google/fonts/main/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf", "src-tauri/fonts/NotoSans.ttf")
-dl("githubusercontent.com", "google/fonts/main/ofl/notoserif/NotoSerif%5Bwdth%2Cwght%5D.ttf", "src-tauri/fonts/NotoSerif.ttf")
+dl("raw." + "githubusercontent.com", "google/fonts/main/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf", "src-tauri/fonts/NotoSans.ttf")
+dl("raw." + "githubusercontent.com", "google/fonts/main/ofl/notoserif/NotoSerif%5Bwdth%2Cwght%5D.ttf", "src-tauri/fonts/NotoSerif.ttf")
 print("Svi fontovi i ikone su uspjesno preuzeti!")
