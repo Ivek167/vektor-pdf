@@ -22,7 +22,7 @@ def dl(domena, putanja, dest):
 dl("github.com", "dejavu-fonts/dejavu-fonts/releases/download/version_2_37/dejavu-fonts-ttf-2.37.zip", "dv.zip")
 with zipfile.ZipFile("dv.zip") as z:
     for m in z.namelist():
-        if m.endswith("DejaVuSans.ttf") or m.endswith("DejaVuSerif.ttf"):
+        if m.endswith("DejaVuSans.ttf") or m.endswith("DejaVuSerif.ttf") or m.endswith("DejaVuSansMono.ttf"):
             open("src-tauri/fonts/" + os.path.basename(m), "wb").write(z.read(m))
 
 dl("github.com", "liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz", "lib.tar.gz")
