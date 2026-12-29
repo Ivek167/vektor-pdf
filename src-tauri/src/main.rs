@@ -439,11 +439,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
             if let Ok(novi_sadrzaj) = content.encode() { let _ = doc.change_page_content(page_id, novi_sadrzaj); }
         }
 
-                    }
-                }
-            }
-            if let Ok(novi_sadrzaj) = content.encode() { let _ = doc.change_page_content(page_id, novi_sadrzaj); }
-        }
+    
     }
     doc.compress();
     doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
