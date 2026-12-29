@@ -390,54 +390,68 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
     let stranice: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
 
     for (_, page_id) in stranice {
-        let mut font_encodings: HashMap<Vec<u8>, Encoding> = HashMap::new();
+                let mut novi_sadrzaj_za_spremanje = None;
         let mut lista_font_idova = Vec::new();
+
         if let Ok(fonts) = doc.get_page_fonts(page_id) {
-            for (ime, font_dict) in fonts {
-                if let Ok(enc) = font_dict.get_font_encoding(&doc) { font_encodings.insert(ime.clone(), enc); }
-                lista_font_idova.push(ime);
-            }
-        }
-        if let Ok(page_dict) = doc.get_object_mut(page_id).and_then(Object::as_dict_mut) {
-            if let Ok(res) = page_dict.get_mut(b"Resources").and_then(Object::as_dict_mut) {
-                if let Ok(fonts) = res.get_mut(b"Font").and_then(Object::as_dict_mut) {
-                    for k in &lista_font_idova { fonts.set(k.clone(), Object::Reference(novi_font_id)); }
+            let mut font_encodings: HashMap<Vec<u8>, Encoding> = HashMap::new();
+            for (ime, font_dict) in &fonts {
+                if let Ok(enc) = font_dict.get_font_encoding(&doc) {
+                    font_encodings.insert(ime.clone(), enc);
                 }
+                lista_font_idova.push(ime.clone());
             }
-        }
-                if let Ok(mut content) = doc.get_and_decode_page_content(page_id) {
-            let mut aktivni_enc: Option<&Encoding> = None;
-            for op in &mut content.operations {
-                if op.operator == "Tf" {
-                    if let Some(Object::Name(ime)) = op.operands.first() {
-                        aktivni_enc = font_encodings.get(ime);
-                    }
-                } else if op.operator == "Tj" || op.operator == "'" || op.operator == "\"" {
-                    if let Some(Object::String(bytes, fmt)) = op.operands.last_mut() {
-                        let orig = aktivni_enc
-                            .and_then(|e| Document::decode_text(e, bytes).ok())
-                            .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
-                        let lat = preslovi_tekst(&orig, &jezik);
-                        *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
-                        *fmt = lopdf::StringFormat::Hexadecimal;
-                    }
-                } else if op.operator == "TJ" {
-                    if let Some(Object::Array(arr)) = op.operands.first_mut() {
-                        for item in arr.iter_mut() {
-                            if let Object::String(bytes, fmt) = item {
-                                let orig = aktivni_enc
-                                    .and_then(|e| Document::decode_text(e, bytes).ok())
-                                    .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
-                                let lat = preslovi_tekst(&orig, &jezik);
-                                *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
-                                *fmt = lopdf::StringFormat::Hexadecimal;
+
+            if let Ok(mut content) = doc.get_and_decode_page_content(page_id) {
+                let mut aktivni_enc: Option<&Encoding> = None;
+                for op in &mut content.operations {
+                    if op.operator == "Tf" {
+                        if let Some(Object::Name(ime)) = op.operands.first() {
+                            aktivni_enc = font_encodings.get(ime);
+                        }
+                    } else if op.operator == "Tj" || op.operator == "'" || op.operator == "\"" {
+                        if let Some(Object::String(bytes, fmt)) = op.operands.last_mut() {
+                            let orig = aktivni_enc
+                                .and_then(|e| Document::decode_text(e, bytes).ok())
+                                .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
+                            let lat = preslovi_tekst(&orig, &jezik);
+                            *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
+                            *fmt = lopdf::StringFormat::Hexadecimal;
+                        }
+                    } else if op.operator == "TJ" {
+                        if let Some(Object::Array(arr)) = op.operands.first_mut() {
+                            for item in arr.iter_mut() {
+                                if let Object::String(bytes, fmt) = item {
+                                    let orig = aktivni_enc
+                                        .and_then(|e| Document::decode_text(e, bytes).ok())
+                                        .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
+                                    let lat = preslovi_tekst(&orig, &jezik);
+                                    *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
+                                    *fmt = lopdf::StringFormat::Hexadecimal;
+                                }
                             }
                         }
                     }
                 }
+                if let Ok(encoded) = content.encode() {
+                    novi_sadrzaj_za_spremanje = Some(encoded);
+                }
             }
-            if let Ok(novi_sadrzaj) = content.encode() { let _ = doc.change_page_content(page_id, novi_sadrzaj); }
         }
+
+        if let Ok(page_dict) = doc.get_object_mut(page_id).and_then(Object::as_dict_mut) {
+            if let Ok(res) = page_dict.get_mut(b"Resources").and_then(Object::as_dict_mut) {
+                if let Ok(fonts) = res.get_mut(b"Font").and_then(Object::as_dict_mut) {
+                    for k in &lista_font_idova {
+                        fonts.set(k.clone(), Object::Reference(nuvi_font_id));
+                    }
+                }
+            }
+        }
+        if let Some(novi_sadrzaj) = novi_sadrzaj_za_spremanje {
+            let _ = doc.change_page_content(page_id, novi_sadrzaj);
+        }
+    }
 
     
     }
