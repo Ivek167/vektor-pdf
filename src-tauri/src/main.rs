@@ -6,35 +6,19 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn dohvati_bajtove_fonta(naziv: &str) -> Vec<u8> {
-    let tip = naziv.to_lowercase();
-    let kandidati: &[&str] = if tip.contains("serif") || tip.contains("times") {
-        &[
-            "C:\\Windows\\Fonts\\times.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
-        ]
-    } else if tip.contains("mono") || tip.contains("courier") {
-        &[
-            "C:\\Windows\\Fonts\\cour.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-        ]
-    } else {
-        &[
-            "C:\\Windows\\Fonts\\arial.ttf",
-            "C:\\Windows\\Fonts\\segoeui.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        ]
-    };
+static FONT_SANS: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
+static FONT_SERIF: &[u8] = include_bytes!("../fonts/DejaVuSerif.ttf");
+static FONT_MONO: &[u8] = include_bytes!("../fonts/DejaVuSansMono.ttf");
 
-    for p in kandidati {
-        if let Ok(bytes) = fs::read(p) {
-            return bytes;
-        }
+fn dohvati_bajtove_fonta(naziv: &str) -> &'static [u8] {
+    let tip = naziv.to_lowercase();
+    if tip.contains("serif") || tip.contains("times") {
+        FONT_SERIF
+    } else if tip.contains("mono") || tip.contains("courier") {
+        FONT_MONO
+    } else {
+        FONT_SANS
     }
-    Vec::new()
 }
 
 fn dohvati_tessdata_putanju() -> PathBuf {
@@ -69,6 +53,21 @@ fn dohvati_tesseract_bin() -> PathBuf {
     PathBuf::from("tesseract")
 }
 
+fn dohvati_pdftoppm_bin() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let win = dir.join("tesseract-ocr").join("pdftoppm.exe");
+            if win.exists() {
+                return win;
+            }
+            let win2 = dir.join("pdftoppm.exe");
+            if win2.exists() {
+                return win2;
+            }
+        }
+    }
+    PathBuf::from("pdftoppm")
+}
 #[tauri::command]
 fn dohvati_broj_stranica(putanja: String) -> Result<usize, String> {
     let doc = Document::load(&putanja).map_err(|e| format!("Greška pri otvaranju: {}", e))?;
@@ -117,7 +116,7 @@ fn spoji_pdfove(ulazne_putanje: Vec<String>, izlazna_putanja: String) -> Result<
     pages_dict.set("Count", (pagenum - 1) as i64);
     final_doc.objects.insert(pages_id, Object::Dictionary(pages_dict));
 
-    let catalog_id = final_doc.add_object(lopdf::dictionary! {
+    let catalog_id = final_doc.add_object(dictionary! {
         "Type" => "Catalog",
         "Pages" => pages_id,
     });
@@ -219,7 +218,6 @@ fn pokreni_ocr(ulazna_putanja: String, jezik: String) -> Result<String, String> 
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
-
 fn preslovi_tekst(tekst: &str, jezik: &str) -> String {
     let mut izlaz = String::with_capacity(tekst.len());
     for ch in tekst.chars() {
@@ -280,15 +278,34 @@ fn preslovi_tekst(tekst: &str, jezik: &str) -> String {
     izlaz
 }
 
-fn tekst_u_gid_bajtove(tekst: &str, font_bytes: &[u8]) -> Vec<u8> {
-    let mut izlaz = Vec::with_capacity(tekst.len() * 2);
+fn tekst_u_gid_hex(tekst: &str, font_bytes: &[u8]) -> String {
+    let mut hex = String::with_capacity(tekst.len() * 4 + 2);
+    hex.push('<');
     if let Ok(face) = ttf_parser::Face::parse(font_bytes, 0) {
         for ch in tekst.chars() {
             let gid = face.glyph_index(ch).map(|g| g.0).unwrap_or(0);
-            izlaz.extend_from_slice(&gid.to_be_bytes());
+            hex.push_str(&format!("{:04X}", gid));
         }
     }
-    izlaz
+    hex.push('>');
+    hex
+}
+fn izvuci_hex_tokene(s: &str) -> Vec<String> {
+    let mut res = Vec::new();
+    let mut tren = String::new();
+    let mut unutra = false;
+    for ch in s.chars() {
+        if ch == '<' {
+            unutra = true;
+            tren.clear();
+        } else if ch == '>' && unutra {
+            unutra = false;
+            res.push(tren.clone());
+        } else if unutra && !ch.is_whitespace() {
+            tren.push(ch);
+        }
+    }
+    res
 }
 
 fn ucitaj_tounicode_tablicu(doc: &Document, font_dict: &lopdf::Dictionary) -> HashMap<u16, String> {
@@ -296,7 +313,12 @@ fn ucitaj_tounicode_tablicu(doc: &Document, font_dict: &lopdf::Dictionary) -> Ha
     let mut stream_id_opt = font_dict.get(b"ToUnicode").ok().and_then(|o| o.as_reference().ok());
 
     if stream_id_opt.is_none() {
-        if let Ok(Object::Array(desc)) = font_dict.get(b"DescendantFonts") {
+        let desc_obj = match font_dict.get(b"DescendantFonts") {
+            Ok(Object::Reference(id)) => doc.get_object(*id).ok(),
+            Ok(obj) => Some(obj),
+            Err(_) => None,
+        };
+        if let Some(Object::Array(desc)) = desc_obj {
             if let Some(Object::Reference(cid_id)) = desc.first() {
                 if let Ok(cid_dict) = doc.get_object(*cid_id).and_then(Object::as_dict) {
                     stream_id_opt = cid_dict.get(b"ToUnicode").ok().and_then(|o| o.as_reference().ok());
@@ -310,12 +332,7 @@ fn ucitaj_tounicode_tablicu(doc: &Document, font_dict: &lopdf::Dictionary) -> Ha
     let raw = stream.decompressed_content().unwrap_or_else(|_| stream.content.clone());
     let tekst = String::from_utf8_lossy(&raw);
 
-    let hex_u_u16 = |s: &str| -> Option<u16> {
-        let c = s.trim().trim_start_matches('<').trim_end_matches('>');
-        u16::from_str_radix(c, 16).ok()
-    };
-    let hex_u_tekst = |s: &str| -> String {
-        let c = s.trim().trim_start_matches('<').trim_end_matches('>');
+    let hex_u_tekst = |c: &str| -> String {
         let b: Vec<u8> = (0..c.len()).step_by(2)
             .filter_map(|i| c.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok()))
             .collect();
@@ -329,10 +346,10 @@ fn ucitaj_tounicode_tablicu(doc: &Document, font_dict: &lopdf::Dictionary) -> Ha
 
     for dio in tekst.split("beginbfchar").skip(1) {
         if let Some(blok) = dio.split("endbfchar").next() {
-            let tok: Vec<&str> = blok.split_whitespace().collect();
+            let tok = izvuci_hex_tokene(blok);
             for par in tok.chunks_exact(2) {
-                if let Some(k) = hex_u_u16(par[0]) {
-                    mapa.insert(k, hex_u_tekst(par[1]));
+                if let Ok(k) = u16::from_str_radix(&par[0], 16) {
+                    mapa.insert(k, hex_u_tekst(&par[1]));
                 }
             }
         }
@@ -340,30 +357,17 @@ fn ucitaj_tounicode_tablicu(doc: &Document, font_dict: &lopdf::Dictionary) -> Ha
 
     for dio in tekst.split("beginbfrange").skip(1) {
         if let Some(blok) = dio.split("endbfrange").next() {
-            let tok: Vec<&str> = blok.split_whitespace().collect();
-            let mut i = 0;
-            while i + 2 < tok.len() {
-                if let (Some(start), Some(end)) = (hex_u_u16(tok[i]), hex_u_u16(tok[i + 1])) {
-                    if tok[i + 2].starts_with('[') {
-                        let mut niz = String::new();
-                        let mut j = i + 2;
-                        while j < tok.len() {
-                            niz.push_str(tok[j]);
-                            niz.push(' ');
-                            if tok[j].contains(']') { break; }
-                            j += 1;
-                        }
-                        let unutra = niz.trim().trim_start_matches('[').trim_end_matches(']');
-                        for (idx, stavka) in unutra.split_whitespace().enumerate() {
-                            if let Some(k) = start.checked_add(idx as u16) {
-                                if k <= end { mapa.insert(k, hex_u_tekst(stavka)); }
+            for linija in blok.lines() {
+                let tok = izvuci_hex_tokene(linija);
+                if tok.len() >= 3 {
+                    if let (Ok(start), Ok(end)) = (u16::from_str_radix(&tok[0], 16), u16::from_str_radix(&tok[1], 16)) {
+                        if linija.contains('[') {
+                            for (idx, hex_val) in tok.iter().skip(2).enumerate() {
+                                if let Some(k) = start.checked_add(idx as u16) {
+                                    if k <= end { mapa.insert(k, hex_u_tekst(hex_val)); }
+                                }
                             }
-                        }
-                        i = j + 1;
-                        continue;
-                    } else {
-                        let prvi_tekst = hex_u_tekst(tok[i + 2]);
-                        if let Some(prvi_char) = prvi_tekst.chars().next() {
+                        } else if let Some(prvi_char) = hex_u_tekst(&tok[2]).chars().next() {
                             let baza = prvi_char as u32;
                             for offset in 0..=(end.saturating_sub(start)) {
                                 if let Some(ch) = char::from_u32(baza + offset as u32) {
@@ -373,18 +377,13 @@ fn ucitaj_tounicode_tablicu(doc: &Document, font_dict: &lopdf::Dictionary) -> Ha
                         }
                     }
                 }
-                i += 3;
             }
         }
     }
     mapa
 }
 
-fn dekodiraj_pdf_bajtove(
-    tounicode: Option<&HashMap<u16, String>>,
-    enc: Option<&Encoding>,
-    bytes: &[u8],
-) -> String {
+fn dekodiraj_pdf_bajtove(tounicode: Option<&HashMap<u16, String>>, enc: Option<&Encoding>, bytes: &[u8]) -> String {
     if let Some(mapa) = tounicode {
         if !mapa.is_empty() {
             let mut out = String::new();
@@ -422,8 +421,156 @@ fn dekodiraj_pdf_bajtove(
     }
     String::from_utf8_lossy(bytes).into_owned()
 }
+fn tekst_izgleda_valjano(tekst: &str) -> bool {
+    let mut prava_slova = 0usize;
+    let mut sumljivi_znakovi = 0usize;
 
-fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, Vec<u8>) {
+    for ch in tekst.chars() {
+        let code = ch as u32;
+        if (0x0041..=0x005A).contains(&code)
+            || (0x0061..=0x007A).contains(&code)
+            || (0x00C0..=0x024F).contains(&code)
+            || (0x0400..=0x04FF).contains(&code)
+        {
+            prava_slova += 1;
+        } else if code >= 0xE000 || ch == '\u{FFFD}' {
+            sumljivi_znakovi += 1;
+        }
+    }
+
+    let navodnici_i_tockazarezi = tekst.chars().filter(|&c| c == '"' || c == ';').count();
+    prava_slova >= 15 && sumljivi_znakovi == 0 && navodnici_i_tockazarezi * 8 <= prava_slova
+}
+
+fn ocr_stranice_preko_slike(doc: &Document, page_id: ObjectId, pdf_path: &str, br_str: u32, ocr_jezik: &str) -> Option<String> {
+    let temp_dir = std::env::temp_dir().join("vektor_pdf_ocr");
+    let _ = fs::create_dir_all(&temp_dir);
+    let prefix = temp_dir.join(format!("page_{}", br_str));
+    let png_path = temp_dir.join(format!("page_{}.png", br_str));
+    let _ = fs::remove_file(&png_path);
+
+    let pdftoppm = dohvati_pdftoppm_bin();
+    let _ = Command::new(&pdftoppm)
+        .args(["-png", "-r", "300", "-singlefile", "-f", &br_str.to_string(), "-l", &br_str.to_string(), pdf_path])
+        .arg(&prefix)
+        .output();
+
+    if png_path.exists() {
+        if let Ok(txt) = pokreni_ocr(png_path.to_string_lossy().into_owned(), ocr_jezik.to_string()) {
+            let _ = fs::remove_file(&png_path);
+            if !txt.trim().is_empty() {
+                return Some(txt);
+            }
+        }
+    }
+
+    if let Ok(page_dict) = doc.get_object(page_id).and_then(Object::as_dict) {
+        let res_obj = match page_dict.get(b"Resources") {
+            Ok(Object::Reference(id)) => doc.get_object(*id).ok(),
+            Ok(obj) => Some(obj),
+            Err(_) => None,
+        };
+        if let Some(Object::Dictionary(res)) = res_obj {
+            let xobj_val = match res.get(b"XObject") {
+                Ok(Object::Reference(id)) => doc.get_object(*id).ok(),
+                Ok(obj) => Some(obj),
+                Err(_) => None,
+            };
+            if let Some(Object::Dictionary(xobjs)) = xobj_val {
+                let mut spojeni_ocr = String::new();
+                for (idx, (_, val)) in xobjs.iter().enumerate() {
+                    if let Ok(obj_id) = val.as_reference() {
+                        if let Ok(stream) = doc.get_object(obj_id).and_then(Object::as_stream) {
+                            if stream.dict.get(b"Subtype").ok().and_then(|o| o.as_name_str().ok()) == Some("Image") {
+                                let filter = stream.dict.get(b"Filter").ok().and_then(|o| o.as_name_str().ok()).unwrap_or("");
+                                let ext = if filter == "DCTDecode" { "jpg" } else if filter == "JPXDecode" { "jp2" } else { continue };
+                                let img_file = temp_dir.join(format!("img_{}_{}.{}", br_str, idx, ext));
+                                if fs::write(&img_file, &stream.content).is_ok() {
+                                    if let Ok(txt) = pokreni_ocr(img_file.to_string_lossy().into_owned(), ocr_jezik.to_string()) {
+                                        spojeni_ocr.push_str(&txt);
+                                        spojeni_ocr.push('\n');
+                                    }
+                                    let _ = fs::remove_file(&img_file);
+                                }
+                            }
+                        }
+                    }
+                }
+                if !spojeni_ocr.trim().is_empty() {
+                    return Some(spojeni_ocr);
+                }
+            }
+        }
+    }
+    None
+}
+fn izvuci_tekst_sa_stranice(doc: &Document, page_id: ObjectId) -> String {
+    let mut izlaz = String::new();
+    let mut font_encodings: HashMap<Vec<u8>, Encoding> = HashMap::new();
+    let mut font_tounicode: HashMap<Vec<u8>, HashMap<u16, String>> = HashMap::new();
+
+    if let Ok(fonts) = doc.get_page_fonts(page_id) {
+        for (ime, font_dict) in &fonts {
+            if let Ok(enc) = font_dict.get_font_encoding(doc) {
+                font_encodings.insert(ime.clone(), enc);
+            }
+            let tu = ucitaj_tounicode_tablicu(doc, font_dict);
+            if !tu.is_empty() {
+                font_tounicode.insert(ime.clone(), tu);
+            }
+        }
+    }
+
+    if let Ok(content) = doc.get_and_decode_page_content(page_id) {
+        let mut aktivni_enc: Option<&Encoding> = None;
+        let mut aktivni_tu: Option<&HashMap<u16, String>> = None;
+
+        for op in &content.operations {
+            match op.operator.as_str() {
+                "Tf" => {
+                    if let Some(Object::Name(ime)) = op.operands.first() {
+                        aktivni_enc = font_encodings.get(ime);
+                        aktivni_tu = font_tounicode.get(ime);
+                    }
+                }
+                "Tj" => {
+                    if let Some(Object::String(bytes, _)) = op.operands.last() {
+                        izlaz.push_str(&dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes));
+                    }
+                }
+                "'" | "\"" => {
+                    izlaz.push('\n');
+                    if let Some(Object::String(bytes, _)) = op.operands.last() {
+                        izlaz.push_str(&dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes));
+                    }
+                }
+                "TJ" => {
+                    if let Some(Object::Array(arr)) = op.operands.first() {
+                        for item in arr {
+                            match item {
+                                Object::String(bytes, _) => {
+                                    izlaz.push_str(&dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes));
+                                }
+                                Object::Integer(n) if *n < -120 => izlaz.push(' '),
+                                Object::Real(r) if *r < -120.0 => izlaz.push(' '),
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                "T*" | "TD" | "Td" | "ET" => {
+                    if !izlaz.ends_with('\n') {
+                        izlaz.push('\n');
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    izlaz
+}
+
+fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, &'static [u8]) {
     let font_bytes = dohvati_bajtove_fonta(naziv_fonta);
     let mut f_dict = lopdf::Dictionary::new();
     f_dict.set("Length1", font_bytes.len() as i64);
@@ -444,7 +591,7 @@ fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, Vec<
 
     let mut sirine_w: Vec<Object> = Vec::new();
     let mut parovi = Vec::new();
-    if let Ok(face) = ttf_parser::Face::parse(&font_bytes, 0) {
+    if let Ok(face) = ttf_parser::Face::parse(font_bytes, 0) {
         let upem = face.units_per_em() as f32;
         for code in 0x0020u32..=0x0250u32 {
             if let Some(ch) = char::from_u32(code) {
@@ -492,84 +639,112 @@ fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, Vec<
     type0.set("Encoding", "Identity-H");
     type0.set("DescendantFonts", vec![Object::Reference(cid_font_id)]);
     type0.set("ToUnicode", to_unicode_id);
-    (doc.add_object(Object::Dictionary(type0)), font_bytes.to_vec())
+    (doc.add_object(Object::Dictionary(type0)), font_bytes)
+}
+fn prelomi_redak(redak: &str, max_znakova: usize) -> Vec<String> {
+    if redak.trim().is_empty() {
+        return vec![String::new()];
+    }
+    let mut linije = Vec::new();
+    let mut tren = String::new();
+    for rijec in redak.split_whitespace() {
+        if tren.is_empty() {
+            tren.push_str(rijec);
+        } else if tren.chars().count() + 1 + rijec.chars().count() <= max_znakova {
+            tren.push(' ');
+            tren.push_str(rijec);
+        } else {
+            linije.push(tren);
+            tren = rijec.to_string();
+        }
+    }
+    if !tren.is_empty() {
+        linije.push(tren);
+    }
+    linije
 }
 
 #[tauri::command]
 fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezik: String, odabrani_font: String) -> Result<String, String> {
-    let mut doc = Document::load(&ulazna_putanja).map_err(|e| format!("Greška pri otvaranju: {}", e))?;
-    let (novi_font_id, font_bytes) = ugradi_unicode_font(&mut doc, &odabrani_font);
-    let stranice: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
-
-    for (_, page_id) in stranice {
-        let mut novi_sadrzaj_za_spremanje = None;
-        let mut lista_font_idova = Vec::new();
-
-        if let Ok(fonts) = doc.get_page_fonts(page_id) {
-            let mut font_encodings: HashMap<Vec<u8>, Encoding> = HashMap::new();
-            let mut font_tounicode: HashMap<Vec<u8>, HashMap<u16, String>> = HashMap::new();
-            for (ime, font_dict) in &fonts {
-                if let Ok(enc) = font_dict.get_font_encoding(&doc) {
-                    font_encodings.insert(ime.clone(), enc);
-                }
-                let tu = ucitaj_tounicode_tablicu(&doc, font_dict);
-                if !tu.is_empty() {
-                    font_tounicode.insert(ime.clone(), tu);
-                }
-                lista_font_idova.push(ime.clone());
-            }
-
-            if let Ok(mut content) = doc.get_and_decode_page_content(page_id) {
-                let mut aktivni_enc: Option<&Encoding> = None;
-                let mut aktivni_tu: Option<&HashMap<u16, String>> = None;
-                for op in &mut content.operations {
-                    if op.operator == "Tf" {
-                        if let Some(Object::Name(ime)) = op.operands.first() {
-                            aktivni_enc = font_encodings.get(ime);
-                            aktivni_tu = font_tounicode.get(ime);
-                        }
-                    } else if op.operator == "Tj" || op.operator == "'" || op.operator == "\"" {
-                        if let Some(Object::String(bytes, fmt)) = op.operands.last_mut() {
-                            let orig = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
-                            let lat = preslovi_tekst(&orig, &jezik);
-                            *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
-                            *fmt = lopdf::StringFormat::Hexadecimal;
-                        }
-                    } else if op.operator == "TJ" {
-                        if let Some(Object::Array(arr)) = op.operands.first_mut() {
-                            for item in arr.iter_mut() {
-                                if let Object::String(bytes, fmt) = item {
-                                    let orig = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
-                                    let lat = preslovi_tekst(&orig, &jezik);
-                                    *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
-                                    *fmt = lopdf::StringFormat::Hexadecimal;
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Ok(encoded) = content.encode() {
-                    novi_sadrzaj_za_spremanje = Some(encoded);
-                }
-            }
-        }
-
-        if let Ok(page_dict) = doc.get_object_mut(page_id).and_then(Object::as_dict_mut) {
-            if let Ok(res) = page_dict.get_mut(b"Resources").and_then(Object::as_dict_mut) {
-                if let Ok(fonts) = res.get_mut(b"Font").and_then(Object::as_dict_mut) {
-                    for k in &lista_font_idova {
-                        fonts.set(k.clone(), Object::Reference(novi_font_id));
-                    }
-                }
-            }
-        }
-        if let Some(novi_sadrzaj) = novi_sadrzaj_za_spremanje {
-            let _ = doc.change_page_content(page_id, novi_sadrzaj);
-        }
+    let ulazni_doc = Document::load(&ulazna_putanja).map_err(|e| format!("Greška pri otvaranju: {}", e))?;
+    let stranice = ulazni_doc.get_pages();
+    if stranice.is_empty() {
+        return Err("PDF nema stranica.".into());
     }
-    doc.compress();
-    doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
-    Ok("Novi latinični PDF je uspješno izrađen i spremljen!".into())
+
+    let ocr_jezik = match jezik.as_str() {
+        "bg" => "bul",
+        "ru" => "rus",
+        "uk" => "ukr",
+        "mk" => "mkd",
+        _ => "srp",
+    };
+
+    let mut sve_linije: Vec<String> = Vec::new();
+    for (br_str, page_id) in stranice {
+        let mut tekst_stranice = izvuci_tekst_sa_stranice(&ulazni_doc, page_id);
+        if !tekst_izgleda_valjano(&tekst_stranice) {
+            match ocr_stranice_preko_slike(&ulazni_doc, page_id, &ulazna_putanja, br_str, ocr_jezik) {
+                Some(ocr_txt) => tekst_stranice = ocr_txt,
+                None => return Err(
+                    "Ovaj PDF ima zaštićen font bez Unicode tablice! Kopiraj 'pdftoppm.exe' (iz Poppler paketa) u mapu 'tesseract-ocr' pokraj 'tesseract.exe' kako bi se pokrenuo automatski OCR.".into()
+                ),
+            }
+        }
+        let latinica = preslovi_tekst(&tekst_stranice, &jezik);
+        for sirovi_redak in latinica.lines() {
+            sve_linije.extend(prelomi_redak(sirovi_redak, 88));
+        }
+        sve_linije.push(String::new());
+    }
+
+    let mut novi_doc = Document::with_version("1.5");
+    let (font_id, font_bytes) = ugradi_unicode_font(&mut novi_doc, &odabrani_font);
+    let pages_id = novi_doc.new_object_id();
+    let mut kids: Vec<Object> = Vec::new();
+
+    let res_id = novi_doc.add_object(dictionary! {
+        "Font" => dictionary! { "F1" => font_id },
+    });
+
+    for blok_linija in sve_linije.chunks(52) {
+        let mut ops = String::from("BT\n/F1 10.5 Tf\n48 790 Td\n14 TL\n");
+        for (i, redak) in blok_linija.iter().enumerate() {
+            if i > 0 {
+                ops.push_str("T*\n");
+            }
+            if !redak.is_empty() {
+                ops.push_str(&format!("{} Tj\n", tekst_u_gid_hex(redak, font_bytes)));
+            }
+        }
+        ops.push_str("ET\n");
+
+        let content_id = novi_doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), ops.into_bytes()));
+        let page_id = novi_doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Resources" => res_id,
+            "Contents" => content_id,
+        });
+        kids.push(Object::Reference(page_id));
+    }
+
+    let count = kids.len() as i64;
+    novi_doc.objects.insert(pages_id, Object::Dictionary(dictionary! {
+        "Type" => "Pages",
+        "Kids" => kids,
+        "Count" => count,
+    }));
+
+    let catalog_id = novi_doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    novi_doc.trailer.set("Root", catalog_id);
+    novi_doc.compress();
+    novi_doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
+    Ok("Novi čisti latinični PDF je uspješno izrađen i spremljen!".into())
 }
 
 fn main() {
