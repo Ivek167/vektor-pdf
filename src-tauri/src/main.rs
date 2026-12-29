@@ -447,7 +447,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
                     }
                 }
             }
-       
+       }
         if let Some(novi_sadrzaj) = novi_sadrzaj_za_spremanje {
             let _ = doc.change_page_content(page_id, novi_sadrzaj);
         }
