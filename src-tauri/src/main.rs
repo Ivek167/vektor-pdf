@@ -1,21 +1,40 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use lopdf::{Document, Encoding, Object, ObjectId};
+use lopdf::{dictionary, Document, Encoding, Object, ObjectId};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-const FONT_SANS: &[u8] = include_bytes!("../fonts/NotoSans-Regular.ttf");
-const FONT_SERIF: &[u8] = include_bytes!("../fonts/NotoSerif-Regular.ttf");
-const FONT_MONO: &[u8] = include_bytes!("../fonts/NotoSansMono-Regular.ttf");
+fn dohvati_bajtove_fonta(naziv: &str) -> Vec<u8> {
+    let tip = naziv.to_lowercase();
+    let kandidati: &[&str] = if tip.contains("serif") || tip.contains("times") {
+        &[
+            "C:\\Windows\\Fonts\\times.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+        ]
+    } else if tip.contains("mono") || tip.contains("courier") {
+        &[
+            "C:\\Windows\\Fonts\\cour.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        ]
+    } else {
+        &[
+            "C:\\Windows\\Fonts\\arial.ttf",
+            "C:\\Windows\\Fonts\\segoeui.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        ]
+    };
 
-fn dohvati_bajtove_fonta(naziv: &str) -> &'static [u8] {
-    match naziv.to_lowercase().as_str() {
-        "serif" | "times" | "noto serif" => FONT_SERIF,
-        "mono" | "monospace" | "courier" => FONT_MONO,
-        _ => FONT_SANS,
+    for p in kandidati {
+        if let Ok(bytes) = fs::read(p) {
+            return bytes;
+        }
     }
+    Vec::new()
 }
 
 fn dohvati_tessdata_putanju() -> PathBuf {
@@ -425,7 +444,7 @@ fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, Vec<
 
     let mut sirine_w: Vec<Object> = Vec::new();
     let mut parovi = Vec::new();
-    if let Ok(face) = ttf_parser::Face::parse(font_bytes, 0) {
+    if let Ok(face) = ttf_parser::Face::parse(&font_bytes, 0) {
         let upem = face.units_per_em() as f32;
         for code in 0x0020u32..=0x0250u32 {
             if let Some(ch) = char::from_u32(code) {
