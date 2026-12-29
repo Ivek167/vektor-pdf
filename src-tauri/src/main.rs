@@ -344,6 +344,46 @@ fn tekst_u_gid_bajtove(tekst: &str, font_bytes: &[u8]) -> Vec<u8> {
     }
     izlaz
 }
+fn dekodiraj_pdf_bajtove(enc: Option<&Encoding>, bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xFE, 0xFF]) && bytes.len() >= 2 {
+        let u16s: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&u16s);
+    }
+    if let Some(e) = enc {
+        if let Ok(txt) = Document::decode_text(e, bytes) {
+            if !txt.contains('\u{FFFD}') && !txt.is_empty() {
+                return txt;
+            }
+        }
+        if let Encoding::UnicodeMapEncoding(cmap) = e {
+            let mut out = String::new();
+            let mut i = 0;
+            while i < bytes.len() {
+                if i + 1 < bytes.len() {
+                    let code2 = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as u32;
+                    if let Some(s) = cmap.get(&code2) {
+                        out.push_str(s);
+                        i += 2;
+                        continue;
+                    }
+                }
+                let code1 = bytes[i] as u32;
+                if let Some(s) = cmap.get(&code1) {
+                    out.push_str(s);
+                }
+                i += 1;
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
 fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, Vec<u8>) {
     let font_bytes = dohvati_bajtove_fonta(naziv_fonta);
     let mut f_dict = lopdf::Dictionary::new();
@@ -351,34 +391,67 @@ fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, Vec<
     let font_file_id = doc.add_object(lopdf::Stream::new(f_dict, font_bytes.to_vec()));
 
     let mut desc = lopdf::Dictionary::new();
-    desc.set("Type", "FontDescriptor"); desc.set("FontName", naziv_fonta); desc.set("Flags", 32);
+    desc.set("Type", "FontDescriptor");
+    desc.set("FontName", naziv_fonta);
+    desc.set("Flags", 32);
     desc.set("FontBBox", vec![(-1000).into(), (-300).into(), 2000.into(), 1200.into()]);
-    desc.set("ItalicAngle", 0); desc.set("Ascent", 900); desc.set("Descent", -250);
-    desc.set("CapHeight", 700); desc.set("StemV", 80); desc.set("FontFile2", font_file_id);
+    desc.set("ItalicAngle", 0);
+    desc.set("Ascent", 900);
+    desc.set("Descent", -250);
+    desc.set("CapHeight", 700);
+    desc.set("StemV", 80);
+    desc.set("FontFile2", font_file_id);
     let desc_id = doc.add_object(Object::Dictionary(desc));
 
+    let mut sirine_w: Vec<Object> = Vec::new();
+    let mut parovi = Vec::new();
+    if let Ok(face) = ttf_parser::Face::parse(font_bytes, 0) {
+        let upem = face.units_per_em() as f32;
+        for code in 0x0020u32..=0x0250u32 {
+            if let Some(ch) = char::from_u32(code) {
+                if let Some(gid) = face.glyph_index(ch) {
+                    parovi.push(format!("<{:04X}> <{:04X}>", gid.0, code));
+                    if let Some(adv) = face.glyph_hor_advance(gid) {
+                        let w = ((adv as f32 / upem) * 1000.0).round() as i64;
+                        sirine_w.push((gid.0 as i64).into());
+                        sirine_w.push(vec![w.into()].into());
+                    }
+                }
+            }
+        }
+    }
+
     let mut cid_info = lopdf::Dictionary::new();
-    cid_info.set("Registry", Object::string_literal("Adobe")); cid_info.set("Ordering", Object::string_literal("Identity")); cid_info.set("Supplement", 0);
+    cid_info.set("Registry", Object::string_literal("Adobe"));
+    cid_info.set("Ordering", Object::string_literal("Identity"));
+    cid_info.set("Supplement", 0);
+
     let mut cid_font = lopdf::Dictionary::new();
-    cid_font.set("Type", "Font"); cid_font.set("Subtype", "CIDFontType2"); cid_font.set("BaseFont", naziv_fonta);
-    cid_font.set("CIDSystemInfo", Object::Dictionary(cid_info)); cid_font.set("FontDescriptor", desc_id);
-    cid_font.set("CIDToGIDMap", "Identity"); cid_font.set("DW", 550);
+    cid_font.set("Type", "Font");
+    cid_font.set("Subtype", "CIDFontType2");
+    cid_font.set("BaseFont", naziv_fonta);
+    cid_font.set("CIDSystemInfo", Object::Dictionary(cid_info));
+    cid_font.set("FontDescriptor", desc_id);
+    cid_font.set("CIDToGIDMap", "Identity");
+    cid_font.set("DW", 500);
+    if !sirine_w.is_empty() {
+        cid_font.set("W", sirine_w);
+    }
     let cid_font_id = doc.add_object(Object::Dictionary(cid_font));
 
     let mut cmap = String::from("/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /Adobe-Identity-UCS def /CMapType 2 def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n");
-    if let Ok(face) = ttf_parser::Face::parse(font_bytes, 0) {
-        let mut parovi = Vec::new();
-        for code in 0x0020u32..=0x0250u32 {
-            if let Some(ch) = char::from_u32(code) { if let Some(gid) = face.glyph_index(ch) { parovi.push(format!("<{:04X}> <{:04X}>", gid.0, code)); } }
-        }
-        for chunk in parovi.chunks(100) { cmap.push_str(&format!("{} beginbfchar\n{}\nendbfchar\n", chunk.len(), chunk.join("\n"))); }
+    for chunk in parovi.chunks(100) {
+        cmap.push_str(&format!("{} beginbfchar\n{}\nendbfchar\n", chunk.len(), chunk.join("\n")));
     }
     cmap.push_str("endcmap CMapName currentdict /CMap defineresource pop end end");
     let to_unicode_id = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), cmap.into_bytes()));
 
     let mut type0 = lopdf::Dictionary::new();
-    type0.set("Type", "Font"); type0.set("Subtype", "Type0"); type0.set("BaseFont", naziv_fonta);
-    type0.set("Encoding", "Identity-H"); type0.set("DescendantFonts", vec![Object::Reference(cid_font_id)]);
+    type0.set("Type", "Font");
+    type0.set("Subtype", "Type0");
+    type0.set("BaseFont", naziv_fonta);
+    type0.set("Encoding", "Identity-H");
+    type0.set("DescendantFonts", vec![Object::Reference(cid_font_id)]);
     type0.set("ToUnicode", to_unicode_id);
     (doc.add_object(Object::Dictionary(type0)), font_bytes.to_vec())
 }
@@ -390,7 +463,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
     let stranice: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().collect();
 
     for (_, page_id) in stranice {
-                let mut novi_sadrzaj_za_spremanje = None;
+        let mut novi_sadrzaj_za_spremanje = None;
         let mut lista_font_idova = Vec::new();
 
         if let Ok(fonts) = doc.get_page_fonts(page_id) {
@@ -411,9 +484,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
                         }
                     } else if op.operator == "Tj" || op.operator == "'" || op.operator == "\"" {
                         if let Some(Object::String(bytes, fmt)) = op.operands.last_mut() {
-                            let orig = aktivni_enc
-                                .and_then(|e| Document::decode_text(e, bytes).ok())
-                                .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
+                            let orig = dekodiraj_pdf_bajtove(aktivni_enc, bytes);
                             let lat = preslovi_tekst(&orig, &jezik);
                             *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
                             *fmt = lopdf::StringFormat::Hexadecimal;
@@ -422,9 +493,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
                         if let Some(Object::Array(arr)) = op.operands.first_mut() {
                             for item in arr.iter_mut() {
                                 if let Object::String(bytes, fmt) = item {
-                                    let orig = aktivni_enc
-                                        .and_then(|e| Document::decode_text(e, bytes).ok())
-                                        .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned());
+                                    let orig = dekodiraj_pdf_bajtove(aktivni_enc, bytes);
                                     let lat = preslovi_tekst(&orig, &jezik);
                                     *bytes = tekst_u_gid_bajtove(&lat, &font_bytes);
                                     *fmt = lopdf::StringFormat::Hexadecimal;
@@ -447,12 +516,10 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
                     }
                 }
             }
-       }
+        }
         if let Some(novi_sadrzaj) = novi_sadrzaj_za_spremanje {
             let _ = doc.change_page_content(page_id, novi_sadrzaj);
         }
-        
-    
     }
     doc.compress();
     doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
