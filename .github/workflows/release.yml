@@ -34,11 +34,16 @@ jobs:
       - name: Pripremi fontove, ikone i instaliraj Tauri v2 CLI
         run: |
           python setup_assets.py
+          mkdir -p src-tauri/fonts
+          curl -fL "https://github.com" -o src-tauri/fonts/DejaVuSans.ttf
+          curl -fL "https://github.com" -o src-tauri/fonts/DejaVuSerif.ttf
+          curl -fL "https://github.com" -o src-tauri/fonts/DejaVuSansMono.ttf
           cargo install tauri-cli --version "^2.0.0"
           cargo tauri icon src-tauri/icons/icon.png
 
       - name: Kompajliraj VektorPDF aplikaciju
         run: cargo tauri build ${{ matrix.args }}
+
 
       - name: Objavi Windows Portable (.exe)
         if: matrix.platform == 'windows-latest'
