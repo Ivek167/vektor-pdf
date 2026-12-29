@@ -359,30 +359,31 @@ fn dekodiraj_pdf_bajtove(enc: Option<&Encoding>, bytes: &[u8]) -> String {
             }
         }
         if let Encoding::UnicodeMapEncoding(cmap) = e {
-            let mut out = String::new();
+            let mut u16_izlaz: Vec<u16> = Vec::new();
             let mut i = 0;
             while i < bytes.len() {
                 if i + 1 < bytes.len() {
-                    let code2 = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as u32;
-                    if let Some(s) = cmap.get(&code2) {
-                        out.push_str(s);
+                    let code2 = u16::from_be_bytes([bytes[i], bytes[i + 1]]);
+                    if let Some(u16_seq) = cmap.get(code2) {
+                        u16_izlaz.extend(u16_seq);
                         i += 2;
                         continue;
                     }
                 }
-                let code1 = bytes[i] as u32;
-                if let Some(s) = cmap.get(&code1) {
-                    out.push_str(s);
+                let code1 = bytes[i] as u16;
+                if let Some(u16_seq) = cmap.get(code1) {
+                    u16_izlaz.extend(u16_seq);
                 }
                 i += 1;
             }
-            if !out.is_empty() {
-                return out;
+            if !u16_izlaz.is_empty() {
+                return String::from_utf16_lossy(&u16_izlaz);
             }
         }
     }
     String::from_utf8_lossy(bytes).into_owned()
 }
+
 
 fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, Vec<u8>) {
     let font_bytes = dohvati_bajtove_fonta(naziv_fonta);
