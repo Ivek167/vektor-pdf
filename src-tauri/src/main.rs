@@ -443,16 +443,15 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
             if let Ok(res) = page_dict.get_mut(b"Resources").and_then(Object::as_dict_mut) {
                 if let Ok(fonts) = res.get_mut(b"Font").and_then(Object::as_dict_mut) {
                     for k in &lista_font_idova {
-                        fonts.set(k.clone(), Object::Reference(nuvi_font_id));
+                        fonts.set(k.clone(), Object::Reference(novi_font_id));
                     }
                 }
             }
-        }
+       
         if let Some(novi_sadrzaj) = novi_sadrzaj_za_spremanje {
             let _ = doc.change_page_content(page_id, novi_sadrzaj);
         }
-    }
-
+        
     
     }
     doc.compress();
