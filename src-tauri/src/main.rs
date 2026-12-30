@@ -201,6 +201,7 @@ fn pokreni_ocr(ulazna_putanja: String, izlazna_putanja_bez_ekstenzije: String, j
 fn preslovi_tekst(tekst: &str, jezik: &str) -> String {
     let chars: Vec<char> = tekst.chars().collect();
     let mut izlaz = String::with_capacity(tekst.len());
+    let je_yuscii_jezik = matches!(jezik, "srp" | "hrv" | "bos" | "cg");
 
     for (i, &ch) in chars.iter().enumerate() {
         let slj_vel = chars.get(i + 1).map(|c| c.is_uppercase()).unwrap_or(false);
@@ -241,6 +242,23 @@ fn preslovi_tekst(tekst: &str, jezik: &str) -> String {
             (_, 'І') => "I", (_, 'і') => "i",
             (_, 'Ї') => if sve_vel { "JI" } else { "Ji" }, (_, 'ї') => "ji",
             (_, 'Ґ') => "G", (_, 'ґ') => "g",
+            // YUSCII znakovi ({ } | ~ ^ q w x)
+            (_, '{') if je_yuscii_jezik => "š",
+            (_, '[') if je_yuscii_jezik => "Š",
+            (_, '}') if je_yuscii_jezik => "ć",
+            (_, ']') if je_yuscii_jezik => "Ć",
+            (_, '|') if je_yuscii_jezik => "đ",
+            (_, '\\') if je_yuscii_jezik => "Đ",
+            (_, '`') if je_yuscii_jezik => "ž",
+            (_, '@') if je_yuscii_jezik => "Ž",
+            (_, '~') if je_yuscii_jezik => "č",
+            (_, '^') if je_yuscii_jezik => "Č",
+            (_, 'q') if je_yuscii_jezik => "lj",
+            (_, 'Q') if je_yuscii_jezik => if sve_vel { "LJ" } else { "Lj" },
+            (_, 'w') if je_yuscii_jezik => "nj",
+            (_, 'W') if je_yuscii_jezik => if sve_vel { "NJ" } else { "Nj" },
+            (_, 'x') if je_yuscii_jezik => "dž",
+            (_, 'X') if je_yuscii_jezik => if sve_vel { "DŽ" } else { "Dž" },
             _ => { izlaz.push(ch); continue; }
         };
         izlaz.push_str(zamjena);
@@ -344,9 +362,12 @@ fn ucitaj_tounicode_tablicu(doc: &Document, font_dict: &lopdf::Dictionary) -> Ha
 fn dekodiraj_pdf_bajtove(tounicode: Option<&HashMap<u16, String>>, enc: Option<&Encoding>, bytes: &[u8]) -> String {
     if let Some(mapa) = tounicode {
         if !mapa.is_empty() {
-            let mut out = String::new();
-            let mut pronadjeno = false;
-            if bytes.len() >= 2 && bytes.len() % 2 == 0 {
+            let max_kljuc = mapa.keys().copied().max().unwrap_or(0);
+            let je_jednobajtni = max_kljuc <= 0x00FF;
+
+            if !je_jednobajtni && bytes.len() >= 2 && bytes.len() % 2 == 0 {
+                let mut out = String::new();
+                let mut pronadjeno = false;
                 for c in bytes.chunks_exact(2) {
                     let kod = u16::from_be_bytes([c[0], c[1]]);
                     if let Some(s) = mapa.get(&kod) {
@@ -358,10 +379,16 @@ fn dekodiraj_pdf_bajtove(tounicode: Option<&HashMap<u16, String>>, enc: Option<&
                 }
                 if pronadjeno { return out; }
             }
-            out.clear();
+
+            let mut out = String::new();
+            let mut pronadjeno = false;
             for &b in bytes {
-                if let Some(s) = mapa.get(&(b as u16)) { out.push_str(s); pronadjeno = true; }
-                else { out.push(b as char); }
+                if let Some(s) = mapa.get(&(b as u16)) {
+                    out.push_str(s);
+                    pronadjeno = true;
+                } else if b >= 0x20 {
+                    out.push(b as char);
+                }
             }
             if pronadjeno { return out; }
         }
