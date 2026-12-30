@@ -509,6 +509,15 @@ fn pretvori_operacije(
     let mut aktivni_tu: Option<&HashMap<u16, String>> = None;
     let mut nove_op = Vec::with_capacity(operacije.len());
     let mut promijenjeno = false;
+    let mut zadnji_y: Option<f32> = None;
+
+    let izvuci_broj = |obj: Option<&Object>| -> f32 {
+        match obj {
+            Some(Object::Real(r)) => *r,
+            Some(Object::Integer(i)) => *i as f32,
+            _ => 0.0,
+        }
+    };
 
     for op in operacije {
         match op.operator.as_str() {
@@ -519,7 +528,24 @@ fn pretvori_operacije(
                 }
                 let vel = op.operands.get(1).cloned().unwrap_or(Object::Real(11.0));
                 nove_op.push(Operation::new("Tf", vec![Object::Name(novi_font_kljuc.to_vec()), vel]));
-                nove_op.push(Operation::new("Tz", vec![Object::Integer(86)]));
+                nove_op.push(Operation::new("Tz", vec![Object::Integer(95)]));
+            }
+            "Td" | "TD" => {
+                let dx = izvuci_broj(op.operands.first());
+                let dy = izvuci_broj(op.operands.get(1));
+                // Preskoči sitne horizontalne skokove unutar istog retka (dy == 0 i mali pomak)
+                if dy.abs() > 0.5 || dx < -10.0 || zadnji_y.is_none() {
+                    nove_op.push(op.clone());
+                    zadnji_y = Some(dy);
+                }
+            }
+            "Tm" => {
+                let novi_y = izvuci_broj(op.operands.get(5));
+                let isti_red = zadnji_y.map(|y| (y - novi_y).abs() < 0.5).unwrap_or(false);
+                if !isti_red {
+                    nove_op.push(op.clone());
+                    zadnji_y = Some(novi_y);
+                }
             }
             "Tj" => {
                 if let Some(Object::String(bytes, _)) = op.operands.last() {
