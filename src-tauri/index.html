@@ -2,248 +2,237 @@
 <html lang="hr">
 <head>
   <meta charset="UTF-8" />
-  <title>VektorPDF</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vektor PDF</title>
   <style>
-    :root {
-      --bg: #121214; --card: #1c1c1f; --border: #2e2e33;
-      --text: #f4f4f5; --muted: #a1a1aa; --accent: #3b82f6;
-      --accent-hover: #2563eb; --input: #27272a;
-    }
-    body.blue-theme {
-      --bg: #0b1120; --card: #131c31; --border: #1e293b;
-      --text: #f8fafc; --muted: #94a3b8; --accent: #0ea5e9;
-      --accent-hover: #0284c7; --input: #1e293b;
-    }
-    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); transition: 0.2s; }
-    header { display: flex; justify-content: space-between; align-items: center; padding: 16px 24px; background: var(--card); border-bottom: 1px solid var(--border); }
-    h1 { margin: 0; font-size: 20px; letter-spacing: 0.5px; }
-    .theme-btn { background: var(--input); color: var(--text); border: 1px solid var(--border); padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
-    .tabs { display: flex; gap: 8px; padding: 16px 24px 0; border-bottom: 1px solid var(--border); }
-    .tab { padding: 10px 18px; background: transparent; color: var(--muted); border: none; border-bottom: 2px solid transparent; cursor: pointer; font-size: 14px; font-weight: 600; }
-    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
-    .panel { display: none; padding: 24px; max-width: 820px; margin: 0 auto; }
+    :root { --bg: #0f172a; --card: #1e293b; --accent: #3b82f6; --accent-hover: #2563eb; --text: #f8fafc; --muted: #94a3b8; --border: #334155; }
+    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; }
+    header { background: var(--card); padding: 14px 24px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 1.25rem; letter-spacing: 0.5px; }
+    .tabs { display: flex; gap: 8px; background: var(--card); padding: 10px 24px; border-bottom: 1px solid var(--border); }
+    .tab-btn { background: transparent; color: var(--muted); border: 1px solid transparent; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 600; transition: 0.2s; }
+    .tab-btn.active { background: var(--accent); color: #fff; }
+    main { flex: 1; padding: 24px; overflow-y: auto; max-width: 900px; width: 100%; margin: 0 auto; }
+    .panel { display: none; background: var(--card); padding: 22px; border-radius: 10px; border: 1px solid var(--border); }
     .panel.active { display: block; }
-    .box { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 16px; }
-    button.primary { background: var(--accent); color: #fff; border: none; padding: 10px 18px; border-radius: 6px; font-weight: 600; cursor: pointer; }
-    button.primary:hover { background: var(--accent-hover); }
-    button.sec { background: var(--input); color: var(--text); border: 1px solid var(--border); padding: 8px 14px; border-radius: 6px; cursor: pointer; }
-    input, select { width: 100%; background: var(--input); color: var(--text); border: 1px solid var(--border); padding: 10px; border-radius: 6px; margin-top: 6px; margin-bottom: 14px; }
-    .file-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--input); border-radius: 6px; margin-bottom: 6px; font-size: 13px; }
-    #status { position: fixed; bottom: 0; left: 0; right: 0; padding: 10px 24px; background: var(--card); border-top: 1px solid var(--border); font-size: 13px; color: var(--accent); }
+    h2 { margin-top: 0; font-size: 1.15rem; }
+    label { display: block; margin: 12px 0 6px; font-weight: 600; font-size: 0.92rem; }
+    select, input[type="text"], input[type="number"] { width: 100%; padding: 9px 12px; border-radius: 6px; border: 1px solid var(--border); background: #0f172a; color: var(--text); }
+    button.action { background: var(--accent); color: #fff; border: none; padding: 10px 18px; border-radius: 6px; font-weight: 600; cursor: pointer; margin-top: 14px; }
+    button.action:hover { background: var(--accent-hover); }
+    button.secondary { background: #334155; color: #fff; border: none; padding: 8px 14px; border-radius: 6px; cursor: pointer; margin-right: 8px; }
+    .file-list { margin: 10px 0; padding: 0; list-style: none; }
+    .file-list li { background: #0f172a; padding: 8px 12px; border-radius: 6px; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--border); font-size: 0.9rem; }
+    .pages-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .page-chip { background: #0f172a; border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; display: flex; align-items: center; gap: 6px; font-size: 0.85rem; }
+    .page-chip button { background: #334155; color: #fff; border: none; border-radius: 4px; padding: 2px 6px; cursor: pointer; }
+    #statusBar { background: var(--card); border-top: 1px solid var(--border); padding: 10px 24px; font-size: 0.9rem; color: #38bdf8; }
   </style>
 </head>
 <body>
   <header>
-    <h1>VektorPDF</h1>
-    <button class="theme-btn" onclick="promijeniTemu()">Tema: Crno-siva / Tamno-plava</button>
+    <h1>Vektor PDF</h1>
+    <span style="color: var(--muted); font-size: 0.85rem;">Portable PDF alat</span>
   </header>
 
   <div class="tabs">
-    <button class="tab active" onclick="otvoriTab(0)">1. Spajanje PDF-ova</button>
-    <button class="tab" onclick="otvoriTab(1)">2. Stranice (Preslagivanje/Izdvajanje)</button>
-    <button class="tab" onclick="otvoriTab(2)">3. OCR (Pretraživi PDF)</button>
-    <button class="tab" onclick="otvoriTab(3)">4. Ćirilica → Novi PDF</button>
+    <button class="tab-btn active" onclick="otvoriTab('tabSpoji', this)">1. Spoji PDF</button>
+    <button class="tab-btn" onclick="otvoriTab('tabStranice', this)">2. Uredi stranice</button>
+    <button class="tab-btn" onclick="otvoriTab('tabOcr', this)">3. OCR (Pretraživi PDF)</button>
+    <button class="tab-btn" onclick="otvoriTab('tabCirLat', this)">4. Ćirilica → Latinica</button>
   </div>
 
-  <!-- TAB 1: SPAJANJE -->
-  <div class="panel active">
-    <div class="box">
-      <button class="sec" onclick="dodajPdfoveZaSpajanje()">+ Dodaj PDF datoteke</button>
-      <div id="listaSpajanje" style="margin-top:12px;"></div>
-      <button class="primary" style="margin-top:12px;" onclick="izvrsiSpajanje()">Spoji u jedan PDF</button>
+  <main>
+    <div id="tabSpoji" class="panel active">
+      <h2>Spajanje više PDF dokumenata u jedan</h2>
+      <button class="secondary" onclick="odaberiPdfoveZaSpajanje()">+ Dodaj PDF datoteke</button>
+      <button class="secondary" onclick="ocistiListuSpajanja()">Očisti listu</button>
+      <ul id="listaSpajanje" class="file-list"></ul>
+      <button class="action" onclick="izvrsiSpajanje()">Spoji i spremi novi PDF</button>
     </div>
-  </div>
-
-  <!-- TAB 2: STRANICE -->
-  <div class="panel">
-    <div class="box">
-      <button class="sec" onclick="odaberiPdfZaStranice()">Odaberi PDF dokument</button>
-      <p id="infoStranice" style="color:var(--muted); font-size:13px;">Nijedan dokument nije odabran.</p>
-      <label>Unesi redoslijed ili stranice za izdvajanje (npr. <b>3, 1, 2</b> ili <b>1-4, 7</b>):</label>
-      <input type="text" id="unosStranica" placeholder="npr. 3, 1, 2, 5-8" />
-      <button class="primary" onclick="izvrsiUredjenjeStranica()">Spremi novi PDF</button>
+    <div id="tabStranice" class="panel">
+      <h2>Brisanje i promjena redoslijeda stranica</h2>
+      <button class="secondary" onclick="odaberiPdfZaStranice()">Odaberi PDF dokument</button>
+      <span id="nazivPdfStranice" style="color: var(--muted); font-size: 0.9rem;"></span>
+      <div id="gridStranica" class="pages-grid"></div>
+      <button class="action" onclick="spremiUredjeneStranice()">Spremi uređeni PDF</button>
     </div>
-  </div>
+    <div id="tabOcr" class="panel">
+      <h2>Pretvaranje skeniranog PDF-a u pretraživi PDF (OCR)</h2>
+      <button class="secondary" onclick="odaberiPdfZaOcr()">Odaberi ulazni PDF</button>
+      <span id="nazivPdfOcr" style="color: var(--muted); font-size: 0.9rem;"></span>
 
-  <!-- TAB 3: OCR -->
-  <div class="panel">
-    <div class="box">
-      <button class="sec" onclick="odaberiPdfZaOcr()">Odaberi skenirani PDF</button>
-      <p id="infoOcr" style="color:var(--muted); font-size:13px;">Nijedan dokument nije odabran.</p>
-      <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap;">
-        <button class="sec" onclick="uveziTraineddata()">📥 Uvezi .traineddata</button>
-        <button class="sec" onclick="otvoriTessdataMapu()">📁 Otvori mapu tessdata</button>
-        <button class="sec" onclick="osvjeziOcrJezike()">🔄 Osvježi jezike</button>
+      <label for="ocrJezik">Jezik prepoznavanja (Tesseract):</label>
+      <select id="ocrJezik"></select>
+
+      <div style="margin-top: 10px;">
+        <button class="secondary" onclick="uveziOcrJezikUi()">+ Uvezi .traineddata jezik</button>
+        <button class="secondary" onclick="otvoriTessdataUi()">Otvori tessdata mapu</button>
       </div>
-      <label>Dostupni jezici (odaberi s popisa ili spoji više jezika znakom +):</label>
-      <div style="display:flex; gap:8px;">
-        <select id="listaOcrJezika" style="margin-bottom:8px;"></select>
-        <button class="sec" style="height:38px; margin-top:6px; white-space:nowrap;" onclick="dodajJezikUPolje()">+ Spoji jezik</button>
-      </div>
-      <label>Aktivni jezik / kombinacija za OCR (npr. <b>hrv</b> ili <b>hrv+eng</b>):</label>
-      <input type="text" id="jezikOcr" value="hrv" placeholder="npr. hrv ili hrv+eng+deu" />
-      <button class="primary" onclick="izvrsiOcr()">Pokreni OCR i spremi PDF</button>
-    </div>
-  </div>
-  <!-- TAB 4: ĆIRILICA -> NOVI PDF -->
-  <div class="panel">
-    <div class="box">
-      <button class="sec" onclick="odaberiPdfZaCirilica()">Odaberi PDF na ćirilici</button>
-      <p id="infoCirilica" style="color:var(--muted); font-size:13px;">Nijedan dokument nije odabran.</p>
-      <label>Izvorno pismo / jezik:</label>
-      <select id="jezikCirilica">
-        <option value="srp">Srpska ćirilica</option>
-        <option value="mkd">Makedonska ćirilica</option>
-        <option value="bul">Bugarska ćirilica</option>
-        <option value="rus">Ruska ćirilica</option>
-        <option value="ukr">Ukrajinska ćirilica</option>
-      </select>
-      <label>Odaberi open-source font za novi PDF:</label>
-      <select id="fontCirilica">
-        <option value="LiberationSans">Liberation Sans (Arial stil - preporuka za layout)</option>
-        <option value="LiberationSerif">Liberation Serif (Times New Roman stil)</option>
-        <option value="NotoSans">Noto Sans (moderan Google font)</option>
-        <option value="NotoSerif">Noto Serif (književni serif font)</option>
-        <option value="DejaVuSans">DejaVu Sans (bogat Unicode sans)</option>
-        <option value="DejaVuSerif">DejaVu Serif (bogat Unicode serif)</option>
-      </select>
-      <button class="primary" onclick="izvrsiPreslovljavanje()">Pretvori i spremi novi PDF</button>
-    </div>
-  </div>
 
-  <div id="status">Spreman za rad.</div>
+      <button class="action" onclick="izvrsiOcr()">Pokreni OCR i spremi PDF</button>
+    </div>
+    <div id="tabCirLat" class="panel">
+      <h2>Preslovljavanje PDF dokumenta (Ćirilica → Latinica)</h2>
+      <button class="secondary" onclick="odaberiPdfZaPreslovljavanje()">Odaberi ćirilični PDF</button>
+      <span id="nazivPdfCirLat" style="color: var(--muted); font-size: 0.9rem;"></span>
 
+      <label for="jezikPreslovljavanja">Izvorni jezik / pismo:</label>
+      <select id="jezikPreslovljavanja">
+        <option value="srp">Srpski / Crnogorski / Bosanski (ćirilica)</option>
+        <option value="mkd">Makedonski (Ѓ → Gj, Ќ → Kj, Ѕ → Dz)</option>
+        <option value="bul">Bugarski (Щ → Št, Ъ → Ă)</option>
+        <option value="rus">Ruski / Ukrajinski</option>
+      </select>
+
+      <label for="odabraniFont">Ugrađeni Unicode font za prikaz latinice:</label>
+      <select id="odabraniFont">
+        <option value="DejaVuSans">DejaVu Sans (preporučeno)</option>
+        <option value="DejaVuSerif">DejaVu Serif</option>
+        <option value="LiberationSans">Liberation Sans</option>
+        <option value="LiberationSerif">Liberation Serif</option>
+        <option value="NotoSans">Noto Sans</option>
+        <option value="NotoSerif">Noto Serif</option>
+      </select>
+
+      <label for="sirinaTeksta" style="display: flex; justify-content: space-between;">
+        <span>Faktor širine teksta (prilagodba stupcima):</span>
+        <span id="sirinaTekstaVrijednost" style="color: #38bdf8;">95%</span>
+      </label>
+      <input type="range" id="sirinaTeksta" min="85" max="100" value="95" step="1" style="width: 100%; cursor: pointer;"
+             oninput="document.getElementById('sirinaTekstaVrijednost').textContent = this.value + '%'" />
+      <small style="color: var(--muted); display: block; margin-top: 4px;">
+        95% je optimalno za većinu dokumenata. Smanji na 90% ako se tekst preklapa na desnom rubu.
+      </small>
+
+      <button class="action" onclick="izvrsiPreslovljavanje()">Preslovi u novi latinični PDF</button>
+    </div>
+  </main>
+  <div id="statusBar">Spremno za rad.</div>
   <script>
     const { invoke } = window.__TAURI__.core;
     const { open, save } = window.__TAURI__.dialog;
 
-    if (localStorage.getItem('tema') === 'plava') document.body.classList.add('blue-theme');
-    function promijeniTemu() {
-      document.body.classList.toggle('blue-theme');
-      localStorage.setItem('tema', document.body.classList.contains('blue-theme') ? 'plava' : 'crna');
+    function postaviStatus(poruka, greska = false) {
+      const bar = document.getElementById('statusBar');
+      bar.style.color = greska ? '#f87171' : '#38bdf8';
+      bar.textContent = poruka;
     }
-    function otvoriTab(idx) {
-      document.querySelectorAll('.tab').forEach((t, i) => t.classList.toggle('active', i === idx));
-      document.querySelectorAll('.panel').forEach((p, i) => p.classList.toggle('active', i === idx));
+
+    function otvoriTab(id, btn) {
+      document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+      btn.classList.add('active');
     }
-    const postaviStatus = (msg) => document.getElementById('status').innerText = msg;
-    // 1. SPAJANJE
-    let datotekeSpajanje = [];
-    async function dodajPdfoveZaSpajanje() {
-      const sel = await open({ multiple: true, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
-      if (sel) { datotekeSpajanje.push(...(Array.isArray(sel) ? sel : [sel])); osvjeziListuSpajanja(); }
+
+    let putanjeSpajanje = [];
+    async function odaberiPdfoveZaSpajanje() {
+      const odabrano = await open({ multiple: true, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+      if (odabrano) {
+        const niz = Array.isArray(odabrano) ? odabrano : [odabrano];
+        putanjeSpajanje.push(...niz);
+        osvjeziListuSpajanja();
+      }
     }
+    function ocistiListuSpajanja() { putanjeSpajanje = []; osvjeziListuSpajanja(); }
     function osvjeziListuSpajanja() {
-      document.getElementById('listaSpajanje').innerHTML = datotekeSpajanje.map((f, i) =>
-        `<div class="file-item"><span>${i + 1}. ${f.split(/[\\/]/).pop()}</span>
-        <div><button class="sec" onclick="pomakni(${i},-1)">↑</button> <button class="sec" onclick="pomakni(${i},1)">↓</button></div></div>`
-      ).join('');
-    }
-    function pomakni(i, smjer) {
-      if (i + smjer < 0 || i + smjer >= datotekeSpajanje.length) return;
-      [datotekeSpajanje[i], datotekeSpajanje[i + smjer]] = [datotekeSpajanje[i + smjer], datotekeSpajanje[i]];
-      osvjeziListuSpajanja();
+      const ul = document.getElementById('listaSpajanje');
+      ul.innerHTML = putanjeSpajanje.map((p, i) => `<li><span>${p}</span><button class="secondary" onclick="putanjeSpajanje.splice(${i},1);osvjeziListuSpajanja()">X</button></li>`).join('');
     }
     async function izvrsiSpajanje() {
-      const out = await save({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
-      if (!out) return;
-      postaviStatus('Spajanje u tijeku...');
-      try { postaviStatus(await invoke('spoji_pdfove', { ulaznePutanje: datotekeSpajanje, izlaznaPutanja: out })); }
-      catch (e) { postaviStatus('Greška: ' + e); }
-    }
-
-    // 2. STRANICE
-    let pdfStranice = '';
-    async function odaberiPdfZaStranice() {
-      const sel = await open({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
-      if (!sel) return;
-      pdfStranice = sel;
-      const br = await invoke('dohvati_broj_stranica', { putanja: sel });
-      document.getElementById('infoStranice').innerText = `Odabrano: ${sel.split(/[\\/]/).pop()} (Ukupno stranica: ${br})`;
-    }
-    async function izvrsiUredjenjeStranica() {
-      if (!pdfStranice) return postaviStatus('Prvo odaberite PDF.');
-      const unos = document.getElementById('unosStranica').value;
-      const redoslijed = [];
-      unos.split(',').forEach(dio => {
-        if (dio.includes('-')) {
-          const [a, b] = dio.split('-').map(Number);
-          for (let k = a; k <= b; k++) redoslijed.push(k);
-        } else if (dio.trim()) redoslijed.push(Number(dio.trim()));
-      });
-      const out = await save({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
-      if (!out) return;
-      try { postaviStatus(await invoke('uredi_stranice_pdfa', { ulaznaPutanja: pdfStranice, izlaznaPutanja: out, noviRedoslijed: redoslijed })); }
-      catch (e) { postaviStatus('Greška: ' + e); }
-    }
-
-    // 3. OCR (UVOZ I DINAMIČKI JEZICI)
-    let pdfOcr = '', pdfCir = '';
-    async function osvjeziOcrJezike() {
+      const izlaz = await save({ filters: [{ name: 'PDF', extensions: ['pdf'] }], defaultPath: 'spojeno.pdf' });
+      if (!izlaz) return;
       try {
-        const jezici = await invoke('dohvati_dostupne_ocr_jezike');
-        const sel = document.getElementById('listaOcrJezika');
-        sel.innerHTML = jezici.length === 0
-          ? '<option value="hrv">Nema pronađenih jezika (uvezi .traineddata)</option>'
-          : jezici.map(j => `<option value="${j}">${j}</option>`).join('');
-      } catch (e) { console.error(e); }
+        postaviStatus('Spajanje u tijeku...');
+        const res = await invoke('spoji_pdfove', { ulaznePutanje: putanjeSpajanje, izlaznaPutanja: izlaz });
+        postaviStatus(res);
+      } catch (e) { postaviStatus('Greška: ' + e, true); }
     }
-    function dodajJezikUPolje() {
-      const odabrani = document.getElementById('listaOcrJezika').value;
-      const polje = document.getElementById('jezikOcr');
-      if (!polje.value.trim()) polje.value = odabrani;
-      else if (!polje.value.split('+').includes(odabrani)) polje.value += '+' + odabrani;
+    let pdfStranicePutanja = '';
+    let redoslijedStranica = [];
+    async function odaberiPdfZaStranice() {
+      const odabrano = await open({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+      if (!odabrano) return;
+      pdfStranicePutanja = odabrano;
+      document.getElementById('nazivPdfStranice').textContent = odabrano;
+      const broj = await invoke('dohvati_broj_stranica', { putanja: odabrano });
+      redoslijedStranica = Array.from({ length: broj }, (_, i) => i + 1);
+      osvjeziGridStranica();
     }
-    async function uveziTraineddata() {
-      const sel = await open({ multiple: true, filters: [{ name: 'Tesseract Jezik', extensions: ['traineddata'] }] });
-      if (!sel) return;
-      for (const putanja of (Array.isArray(sel) ? sel : [sel])) {
-        try { postaviStatus(await invoke('uvezi_ocr_jezik', { izvornaPutanja: putanja })); }
-        catch (e) { postaviStatus('Greška: ' + e); }
-      }
-      osvjeziOcrJezike();
+    function osvjeziGridStranica() {
+      const grid = document.getElementById('gridStranica');
+      grid.innerHTML = redoslijedStranica.map((br, idx) => `
+        <div class="page-chip">
+          <span>Str. ${br}</span>
+          <button onclick="pomakniStranicu(${idx}, -1)">◀</button>
+          <button onclick="pomakniStranicu(${idx}, 1)">▶</button>
+          <button onclick="redoslijedStranica.splice(${idx},1);osvjeziGridStranica()">✕</button>
+        </div>`).join('');
     }
-    async function otvoriTessdataMapu() {
-      try { postaviStatus(await invoke('otvori_tessdata_mapu')); }
-      catch (e) { postaviStatus('Greška: ' + e); }
+    function pomakniStranicu(idx, smjer) {
+      const noviIdx = idx + smjer;
+      if (noviIdx < 0 || noviIdx >= redoslijedStranica.length) return;
+      [redoslijedStranica[idx], redoslijedStranica[noviIdx]] = [redoslijedStranica[noviIdx], redoslijedStranica[idx]];
+      osvjeziGridStranica();
     }
-    osvjeziOcrJezike();
-
+    async function spremiUredjeneStranice() {
+      if (!pdfStranicePutanja) return postaviStatus('Odaberite PDF!', true);
+      const izlaz = await save({ filters: [{ name: 'PDF', extensions: ['pdf'] }], defaultPath: 'uredjeno.pdf' });
+      if (!izlaz) return;
+      try {
+        const res = await invoke('uredi_stranice_pdfa', { ulaznaPutanja: pdfStranicePutanja, izlaznaPutanja: izlaz, noviRedoslijed: redoslijedStranica });
+        postaviStatus(res);
+      } catch (e) { postaviStatus('Greška: ' + e, true); }
+    }
+    let pdfOcrPutanja = '';
+    async function ucitajOcrJezike() {
+      const jezici = await invoke('dohvati_dostupne_ocr_jezike');
+      const sel = document.getElementById('ocrJezik');
+      sel.innerHTML = jezici.length ? jezici.map(j => `<option value="${j}">${j}</option>`).join('') : '<option value="hrv">hrv</option>';
+    }
     async function odaberiPdfZaOcr() {
-      const sel = await open({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
-      if (sel) { pdfOcr = sel; document.getElementById('infoOcr').innerText = sel.split(/[\\/]/).pop(); }
+      const odabrano = await open({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+      if (odabrano) { pdfOcrPutanja = odabrano; document.getElementById('nazivPdfOcr').textContent = odabrano; }
     }
+    async function uveziOcrJezikUi() {
+      const dat = await open({ filters: [{ name: 'Tesseract jezik', extensions: ['traineddata'] }] });
+      if (dat) { postaviStatus(await invoke('uvezi_ocr_jezik', { izvornaPutanja: dat })); ucitajOcrJezike(); }
+    }
+    async function otvoriTessdataUi() { await invoke('otvori_tessdata_mapu'); }
     async function izvrsiOcr() {
-      if (!pdfOcr) return postaviStatus('Odaberite PDF za OCR.');
-      const jezik = document.getElementById('jezikOcr').value.trim();
-      if (!jezik) return postaviStatus('Unesite barem jedan jezik za OCR.');
-      const out = await save({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
-      if (!out) return;
-      const bezEkst = out.replace(/\.pdf$/i, '');
-      postaviStatus(`OCR obrada (${jezik}) u tijeku, pričekajte...`);
-      try { postaviStatus(await invoke('pokreni_ocr', { ulaznaPutanja: pdfOcr, izlaznaPutanjaBezEkstenzije: bezEkst, jezik })); }
-      catch (e) { postaviStatus('Greška: ' + e); }
+      if (!pdfOcrPutanja) return postaviStatus('Odaberite PDF za OCR!', true);
+      const izlaz = await save({ filters: [{ name: 'PDF', extensions: ['pdf'] }], defaultPath: 'ocr_rezultat.pdf' });
+      if (!izlaz) return;
+      const bezEkst = izlaz.replace(/\.pdf$/i, '');
+      try {
+        postaviStatus('OCR obrada u tijeku, pričekajte...');
+        const res = await invoke('pokreni_ocr', { ulaznaPutanja: pdfOcrPutanja, izlaznaPutanjaBezEkstenzije: bezEkst, jezik: document.getElementById('ocrJezik').value });
+        postaviStatus(res);
+      } catch (e) { postaviStatus('Greška: ' + e, true); }
     }
 
-    // 4. ĆIRILICA -> NOVI PDF
-    async function odaberiPdfZaCirilica() {
-      const sel = await open({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
-      if (sel) { pdfCir = sel; document.getElementById('infoCirilica').innerText = sel.split(/[\\/]/).pop(); }
+    let pdfCirLatPutanja = '';
+    async function odaberiPdfZaPreslovljavanje() {
+      const odabrano = await open({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+      if (odabrano) { pdfCirLatPutanja = odabrano; document.getElementById('nazivPdfCirLat').textContent = odabrano; }
     }
     async function izvrsiPreslovljavanje() {
-      if (!pdfCir) return postaviStatus('Odaberite PDF na ćirilici.');
-      const out = await save({ filters: [{ name: 'PDF', extensions: ['pdf'] }] });
-      if (!out) return;
-      postaviStatus('Pretvaranje ćirilice u novi PDF u tijeku, pričekajte...');
+      if (!pdfCirLatPutanja) return postaviStatus('Odaberite PDF za preslovljavanje!', true);
+      const izlaz = await save({ filters: [{ name: 'PDF', extensions: ['pdf'] }], defaultPath: 'latinica.pdf' });
+      if (!izlaz) return;
+      const jezik = document.getElementById('jezikPreslovljavanja').value;
+      const odabraniFont = document.getElementById('odabraniFont').value;
+      const sirinaTeksta = parseInt(document.getElementById('sirinaTeksta').value, 10) || 95;
       try {
-        postaviStatus(await invoke('preslovi_pdf_u_novi_pdf', {
-          ulaznaPutanja: pdfCir, izlaznaPutanja: out,
-          jezik: document.getElementById('jezikCirilica').value,
-          odabraniFont: document.getElementById('fontCirilica').value
-        }));
-      } catch (e) { postaviStatus('Greška: ' + e); }
+        postaviStatus('Preslovljavanje u tijeku...');
+        const res = await invoke('preslovi_pdf_u_novi_pdf', { ulaznaPutanja: pdfCirLatPutanja, izlaznaPutanja: izlaz, jezik, odabraniFont, sirinaTeksta });
+        postaviStatus(res);
+      } catch (e) { postaviStatus('Greška: ' + e, true); }
     }
+
+    ucitajOcrJezike();
   </script>
 </body>
 </html>
