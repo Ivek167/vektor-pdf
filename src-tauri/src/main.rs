@@ -320,6 +320,24 @@ fn ucitaj_tounicode_tablicu(doc: &Document, font_dict: &lopdf::Dictionary) -> Ha
             }
         }
     }
+
+    for dio in tekst.split("beginbfrange").skip(1) {
+        if let Some(blok) = dio.split("endbfrange").next() {
+            for trojka in izvuci_hex_tokene(blok).chunks_exact(3) {
+                if let (Ok(start), Ok(end)) = (u16::from_str_radix(&trojka[0], 16), u16::from_str_radix(&trojka[1], 16)) {
+                    let bazni = hex_u_tekst(&trojka[2]);
+                    if let Some(prvi_char) = bazni.chars().next() {
+                        let baza_u32 = prvi_char as u32;
+                        for (offset, code) in (start..=end).enumerate() {
+                            if let Some(ch) = char::from_u32(baza_u32 + offset as u32) {
+                                mapa.insert(code, ch.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     mapa
 }
 
@@ -581,7 +599,10 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
         }
     }
 
+    let mut izmijenjeno_blokova = 0;
+    let mut dijagnostika = String::new();
     let svi_idjevi: Vec<ObjectId> = doc.objects.keys().copied().collect();
+
     for obj_id in svi_idjevi {
         let mut izmijenjen_sadrzaj = None;
         let je_stranica = doc.get_object(obj_id).and_then(Object::as_dict)
@@ -589,12 +610,16 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
             .unwrap_or(false);
 
         let content_res = if je_stranica {
-            doc.get_and_decode_page_content(obj_id)
+            let r = doc.get_and_decode_page_content(obj_id);
+            if let Err(ref e) = r { dijagnostika = format!("ErrPage: {}", e); }
+            r
         } else if let Ok(stream) = doc.get_object(obj_id).and_then(Object::as_stream) {
             let je_form = stream.dict.get(b"Subtype").and_then(Object::as_name).map(|n| n == b"Form").unwrap_or(false);
             if je_form {
                 let raw = stream.decompressed_content().unwrap_or_else(|_| stream.content.clone());
-                lopdf::content::Content::decode(&raw)
+                let r = lopdf::content::Content::decode(&raw);
+                if let Err(ref e) = r { dijagnostika = format!("ErrForm: {}", e); }
+                r
             } else {
                 Err(lopdf::Error::Type)
             }
@@ -612,6 +637,9 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
                     if !tu.is_empty() { font_tounicode.insert(ime.clone(), tu); }
                 }
             }
+            if dijagnostika.is_empty() {
+                dijagnostika = format!("Op:{}, TU:{}", content.operations.len(), font_tounicode.len());
+            }
             let (nove_op, promijenjeno) = pretvori_operacije(&content.operations, &font_encodings, &font_tounicode, novi_font_kljuc, &jezik, font_bytes);
             if promijenjeno {
                 content.operations = nove_op;
@@ -626,12 +654,13 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
             } else if let Ok(stream) = doc.get_object_mut(obj_id).and_then(Object::as_stream_mut) {
                 stream.set_plain_content(encoded);
             }
+            izmijenjeno_blokova += 1;
         }
     }
 
     doc.compress();
     doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
-    Ok("PDF je uspješno preslovljen na latinicu!".into())
+    Ok(format!("Gotovo! Fontovi:{}, Blokovi:{}, Info:[{}]", svi_fontovi_id.len(), izmijenjeno_blokova, dijagnostika))
 }
 
 fn main() {
