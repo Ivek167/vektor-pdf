@@ -661,7 +661,10 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
         if let Some(encoded) = izmijenjen_sadrzaj {
             dodaj_font_u_resurse_objekta(&mut doc, obj_id, novi_font_kljuc, font_id);
             if je_stranica {
-                let _ = doc.change_page_content(obj_id, encoded);
+                let novi_stream_id = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), encoded));
+                if let Ok(page_dict) = doc.get_object_mut(obj_id).and_then(Object::as_dict_mut) {
+                    page_dict.set("Contents", Object::Reference(novi_stream_id));
+                }
             } else if let Ok(stream) = doc.get_object_mut(obj_id).and_then(Object::as_stream_mut) {
                 stream.set_plain_content(encoded);
             }
@@ -670,7 +673,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
 
     doc.compress();
     doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
-    Ok(format!("Gotovo! Uzorak: {}", uzorak_log))
+    Ok("PDF je uspješno preslovljen na latinicu!".into())
 }
 
 fn main() {
@@ -684,4 +687,3 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("Greška pri pokretanju aplikacije");
 }
-
