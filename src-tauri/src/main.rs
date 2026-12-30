@@ -504,12 +504,14 @@ fn pretvori_operacije(
     novi_font_kljuc: &[u8],
     jezik: &str,
     font_bytes: &[u8],
+    sirina_teksta: i64,
 ) -> (Vec<Operation>, bool) {
     let mut aktivni_enc: Option<&Encoding> = None;
     let mut aktivni_tu: Option<&HashMap<u16, String>> = None;
     let mut nove_op = Vec::with_capacity(operacije.len());
     let mut promijenjeno = false;
     let mut zadnji_y: Option<f32> = None;
+    let tz_val = sirina_teksta.clamp(75, 110);
 
     let izvuci_broj = |obj: Option<&Object>| -> f32 {
         match obj {
@@ -528,12 +530,11 @@ fn pretvori_operacije(
                 }
                 let vel = op.operands.get(1).cloned().unwrap_or(Object::Real(11.0));
                 nove_op.push(Operation::new("Tf", vec![Object::Name(novi_font_kljuc.to_vec()), vel]));
-                nove_op.push(Operation::new("Tz", vec![Object::Integer(95)]));
+                nove_op.push(Operation::new("Tz", vec![Object::Integer(tz_val)]));
             }
             "Td" | "TD" => {
                 let dx = izvuci_broj(op.operands.first());
                 let dy = izvuci_broj(op.operands.get(1));
-                // Preskoči sitne horizontalne skokove unutar istog retka (dy == 0 i mali pomak)
                 if dy.abs() > 0.5 || dx < -10.0 || zadnji_y.is_none() {
                     nove_op.push(op.clone());
                     zadnji_y = Some(dy);
@@ -575,14 +576,10 @@ fn pretvori_operacije(
                                 spojeni_cir.push_str(&dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes));
                             }
                             Object::Integer(n) if *n <= -120 => {
-                                if !spojeni_cir.ends_with(' ') {
-                                    spojeni_cir.push(' ');
-                                }
+                                if !spojeni_cir.ends_with(' ') { spojeni_cir.push(' '); }
                             }
                             Object::Real(r) if *r <= -120.0 => {
-                                if !spojeni_cir.ends_with(' ') {
-                                    spojeni_cir.push(' ');
-                                }
+                                if !spojeni_cir.ends_with(' ') { spojeni_cir.push(' '); }
                             }
                             _ => {}
                         }
@@ -630,7 +627,13 @@ fn dohvati_fontove_objekta(doc: &Document, obj_id: ObjectId) -> Vec<(Vec<u8>, Ob
 }
 
 #[tauri::command]
-fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezik: String, odabrani_font: String) -> Result<String, String> {
+fn preslovi_pdf_u_novi_pdf(
+    ulazna_putanja: String,
+    izlazna_putanja: String,
+    jezik: String,
+    odabrani_font: String,
+    sirina_teksta: Option<i64>,
+) -> Result<String, String> {
     let mut doc = Document::load(&ulazna_putanja).map_err(|e| format!("Greška pri otvaranju: {}", e))?;
     if doc.get_pages().is_empty() {
         return Err("PDF nema stranica.".into());
@@ -667,24 +670,18 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
 
             for (ime, fid) in &lokalni_fontovi {
                 if let Ok(fdict) = doc.get_object(*fid).and_then(Object::as_dict) {
-                    if let Ok(enc) = fdict.get_font_encoding(&doc) {
-                        font_encodings.insert(ime.clone(), enc);
-                    }
+                    if let Ok(enc) = fdict.get_font_encoding(&doc) { font_encodings.insert(ime.clone(), enc); }
                     let tu = ucitaj_tounicode_tablicu(&doc, fdict);
-                    if !tu.is_empty() {
-                        font_tounicode.insert(ime.clone(), tu);
-                    }
+                    if !tu.is_empty() { font_tounicode.insert(ime.clone(), tu); }
                 }
             }
 
             let (nove_op, promijenjeno) = pretvori_operacije(
-                &content.operations, &font_encodings, &font_tounicode, novi_font_kljuc, &jezik, font_bytes
+                &content.operations, &font_encodings, &font_tounicode, novi_font_kljuc, &jezik, font_bytes, sirina_teksta.unwrap_or(95)
             );
             if promijenjeno {
                 content.operations = nove_op;
-                if let Ok(encoded) = content.encode() {
-                    izmijenjen_sadrzaj = Some(encoded);
-                }
+                if let Ok(encoded) = content.encode() { izmijenjen_sadrzaj = Some(encoded); }
             }
         }
 
