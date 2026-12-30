@@ -348,9 +348,12 @@ fn dekodiraj_pdf_bajtove(tounicode: Option<&HashMap<u16, String>>, enc: Option<&
             let mut pronadjeno = false;
             if bytes.len() >= 2 && bytes.len() % 2 == 0 {
                 for c in bytes.chunks_exact(2) {
-                    if let Some(s) = mapa.get(&u16::from_be_bytes([c[0], c[1]])) {
+                    let kod = u16::from_be_bytes([c[0], c[1]]);
+                    if let Some(s) = mapa.get(&kod) {
                         out.push_str(s);
                         pronadjeno = true;
+                    } else if kod == 0x0003 {
+                        out.push(' ');
                     }
                 }
                 if pronadjeno { return out; }
@@ -501,7 +504,6 @@ fn pretvori_operacije(
     novi_font_kljuc: &[u8],
     jezik: &str,
     font_bytes: &[u8],
-    uzorak_log: &mut String,
 ) -> (Vec<Operation>, bool) {
     let mut aktivni_enc: Option<&Encoding> = None;
     let mut aktivni_tu: Option<&HashMap<u16, String>> = None;
@@ -517,15 +519,12 @@ fn pretvori_operacije(
                 }
                 let vel = op.operands.get(1).cloned().unwrap_or(Object::Real(11.0));
                 nove_op.push(Operation::new("Tf", vec![Object::Name(novi_font_kljuc.to_vec()), vel]));
-                nove_op.push(Operation::new("Tz", vec![Object::Integer(92)]));
+                nove_op.push(Operation::new("Tz", vec![Object::Integer(86)]));
             }
             "Tj" => {
                 if let Some(Object::String(bytes, _)) = op.operands.last() {
                     let cir = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
                     let lat = preslovi_tekst(&cir, jezik);
-                    if uzorak_log.len() < 40 && !cir.trim().is_empty() {
-                        uzorak_log.push_str(&format!("[{}->{}]", cir.trim(), lat.trim()));
-                    }
                     let gid = tekst_u_gid_bajtove(&lat, font_bytes);
                     nove_op.push(Operation::new("Tj", vec![Object::String(gid, StringFormat::Hexadecimal)]));
                     promijenjeno = true;
@@ -543,22 +542,29 @@ fn pretvori_operacije(
             }
             "TJ" => {
                 if let Some(Object::Array(arr)) = op.operands.first() {
-                    let mut novi_arr = Vec::with_capacity(arr.len());
+                    let mut spojeni_cir = String::new();
                     for item in arr {
-                        if let Object::String(bytes, _) = item {
-                            let cir = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
-                            let lat = preslovi_tekst(&cir, jezik);
-                            if uzorak_log.len() < 40 && !cir.trim().is_empty() {
-                                uzorak_log.push_str(&format!("[{}->{}]", cir.trim(), lat.trim()));
+                        match item {
+                            Object::String(bytes, _) => {
+                                spojeni_cir.push_str(&dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes));
                             }
-                            let gid = tekst_u_gid_bajtove(&lat, font_bytes);
-                            novi_arr.push(Object::String(gid, StringFormat::Hexadecimal));
-                            promijenjeno = true;
-                        } else {
-                            novi_arr.push(item.clone());
+                            Object::Integer(n) if *n <= -120 => {
+                                if !spojeni_cir.ends_with(' ') {
+                                    spojeni_cir.push(' ');
+                                }
+                            }
+                            Object::Real(r) if *r <= -120.0 => {
+                                if !spojeni_cir.ends_with(' ') {
+                                    spojeni_cir.push(' ');
+                                }
+                            }
+                            _ => {}
                         }
                     }
-                    nove_op.push(Operation::new("TJ", vec![Object::Array(novi_arr)]));
+                    let lat = preslovi_tekst(&spojeni_cir, jezik);
+                    let gid = tekst_u_gid_bajtove(&lat, font_bytes);
+                    nove_op.push(Operation::new("Tj", vec![Object::String(gid, StringFormat::Hexadecimal)]));
+                    promijenjeno = true;
                 }
             }
             _ => nove_op.push(op.clone()),
@@ -566,7 +572,6 @@ fn pretvori_operacije(
     }
     (nove_op, promijenjeno)
 }
-
 fn dohvati_fontove_objekta(doc: &Document, obj_id: ObjectId) -> Vec<(Vec<u8>, ObjectId)> {
     let mut rezultat = Vec::new();
     let dict_opt = match doc.get_object(obj_id) {
@@ -607,7 +612,6 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
 
     let (font_id, font_bytes) = ugradi_unicode_font(&mut doc, &odabrani_font);
     let novi_font_kljuc = b"FVektorLat";
-    let mut uzorak_log = String::new();
     let svi_idjevi: Vec<ObjectId> = doc.objects.keys().copied().collect();
 
     for obj_id in svi_idjevi {
@@ -648,7 +652,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
             }
 
             let (nove_op, promijenjeno) = pretvori_operacije(
-                &content.operations, &font_encodings, &font_tounicode, novi_font_kljuc, &jezik, font_bytes, &mut uzorak_log
+                &content.operations, &font_encodings, &font_tounicode, novi_font_kljuc, &jezik, font_bytes
             );
             if promijenjeno {
                 content.operations = nove_op;
