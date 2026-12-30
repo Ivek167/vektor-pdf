@@ -7,6 +7,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
 static FONT_DEJAVU_SANS: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
 static FONT_DEJAVU_SERIF: &[u8] = include_bytes!("../fonts/DejaVuSerif.ttf");
 static FONT_LIB_SANS: &[u8] = include_bytes!("../fonts/LiberationSans.ttf");
@@ -24,6 +27,25 @@ fn dohvati_bajtove_fonta(naziv: &str) -> &'static [u8] {
         _ => FONT_DEJAVU_SANS,
     }
 }
+fn pronadji_alat(win_ime: &str, lin_ime: &str) -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let p_win = dir.join("tesseract-ocr").join(win_ime);
+            if p_win.exists() {
+                return p_win;
+            }
+            let p_lin = dir.join("tesseract-ocr").join(lin_ime);
+            if p_lin.exists() {
+                return p_lin;
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    return PathBuf::from(win_ime);
+    #[cfg(not(target_os = "windows"))]
+    return PathBuf::from(lin_ime);
+}
+
 fn dohvati_tessdata_putanju() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -41,19 +63,11 @@ fn dohvati_tessdata_putanju() -> PathBuf {
 }
 
 fn dohvati_tesseract_bin() -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let win = dir.join("tesseract-ocr").join("tesseract.exe");
-            if win.exists() {
-                return win;
-            }
-            let lin = dir.join("tesseract-ocr").join("tesseract");
-            if lin.exists() {
-                return lin;
-            }
-        }
-    }
-    PathBuf::from("tesseract")
+    pronadji_alat("tesseract.exe", "tesseract")
+}
+
+fn dohvati_pdftoppm_bin() -> PathBuf {
+    pronadji_alat("pdftoppm.exe", "pdftoppm")
 }
 #[tauri::command]
 fn dohvati_broj_stranica(putanja: String) -> Result<usize, String> {
@@ -151,9 +165,7 @@ fn dohvati_dostupne_ocr_jezike() -> Vec<String> {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("traineddata") {
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    if stem != "osd" {
-                        jezici.push(stem.to_string());
-                    }
+                    if stem != "osd" { jezici.push(stem.to_string()); }
                 }
             }
         }
@@ -185,27 +197,49 @@ fn uvezi_ocr_jezik(izvorna_putanja: String) -> Result<String, String> {
 
 #[tauri::command]
 fn pokreni_ocr(ulazna_putanja: String, izlazna_putanja_bez_ekstenzije: String, jezik: String) -> Result<String, String> {
-    let tesseract_bin = dohvati_tesseract_bin();
-    let tessdata_dir = dohvati_tessdata_putanju();
-    let mut cmd = Command::new(&tesseract_bin);
+    let temp_dir = std::env::temp_dir().join("vektor_pdf_ocr_temp");
+    let _ = fs::remove_dir_all(&temp_dir);
+    fs::create_dir_all(&temp_dir).map_err(|e| format!("Greška privremene mape: {}", e))?;
 
+    let prefix = temp_dir.join("stranica");
+    let mut ppm_cmd = Command::new(dohvati_pdftoppm_bin());
+    ppm_cmd.arg("-png").arg("-r").arg("200").arg(&ulazna_putanja).arg(&prefix);
+    #[cfg(target_os = "windows")]
+    ppm_cmd.creation_flags(0x08000000);
+
+    let ppm_out = ppm_cmd.output().map_err(|e| format!("pdftoppm greška: {}", e))?;
+    if !ppm_out.status.success() {
+        let _ = fs::remove_dir_all(&temp_dir);
+        return Err(String::from_utf8_lossy(&ppm_out.stderr).into_owned());
+    }
+
+    let mut slike: Vec<PathBuf> = fs::read_dir(&temp_dir).map_err(|e| e.to_string())?
+        .flatten().map(|e| e.path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("png"))
+        .collect();
+    slike.sort();
+
+    let popis_path = temp_dir.join("popis.txt");
+    let popis_tekst: String = slike.iter().map(|p| format!("{}\n", p.to_string_lossy())).collect();
+    fs::write(&popis_path, popis_tekst).map_err(|e| format!("Greška popisa slika: {}", e))?;
+
+    let tessdata_dir = dohvati_tessdata_putanju();
+    let mut cmd = Command::new(dohvati_tesseract_bin());
     if tessdata_dir.exists() {
         cmd.arg("--tessdata-dir").arg(&tessdata_dir);
     }
-
-    cmd.arg(&ulazna_putanja)
-        .arg(&izlazna_putanja_bez_ekstenzije)
-        .arg("-l")
-        .arg(&jezik)
-        .arg("pdf");
+    cmd.arg(&popis_path).arg(&izlazna_putanja_bez_ekstenzije).arg("-l").arg(&jezik).arg("pdf");
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
 
     let output = cmd.output().map_err(|e| format!("Tesseract greška: {}", e))?;
+    let _ = fs::remove_dir_all(&temp_dir);
+
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
     Ok("Pretraživi OCR PDF je uspješno spremljen!".into())
 }
-
 fn preslovi_tekst(tekst: &str, jezik: &str) -> String {
     let chars: Vec<char> = tekst.chars().collect();
     let mut izlaz = String::with_capacity(tekst.len());
@@ -250,17 +284,11 @@ fn preslovi_tekst(tekst: &str, jezik: &str) -> String {
             (_, 'І') => "I", (_, 'і') => "i",
             (_, 'Ї') => if sve_vel { "JI" } else { "Ji" }, (_, 'ї') => "ji",
             (_, 'Ґ') => "G", (_, 'ґ') => "g",
-            // YUSCII znakovi ({ } | ~ ^ q w x)
-            (_, '{') if je_yuscii_jezik => "š",
-            (_, '[') if je_yuscii_jezik => "Š",
-            (_, '}') if je_yuscii_jezik => "ć",
-            (_, ']') if je_yuscii_jezik => "Ć",
-            (_, '|') if je_yuscii_jezik => "đ",
-            (_, '\\') if je_yuscii_jezik => "Đ",
-            (_, '`') if je_yuscii_jezik => "ž",
-            (_, '@') if je_yuscii_jezik => "Ž",
-            (_, '~') if je_yuscii_jezik => "č",
-            (_, '^') if je_yuscii_jezik => "Č",
+            (_, '{') if je_yuscii_jezik => "š", (_, '[') if je_yuscii_jezik => "Š",
+            (_, '}') if je_yuscii_jezik => "ć", (_, ']') if je_yuscii_jezik => "Ć",
+            (_, '|') if je_yuscii_jezik => "đ", (_, '\\') if je_yuscii_jezik => "Đ",
+            (_, '`') if je_yuscii_jezik => "ž", (_, '@') if je_yuscii_jezik => "Ž",
+            (_, '~') if je_yuscii_jezik => "č", (_, '^') if je_yuscii_jezik => "Č",
             (_, 'q') if je_yuscii_jezik => "lj",
             (_, 'Q') if je_yuscii_jezik => if sve_vel { "LJ" } else { "Lj" },
             (_, 'w') if je_yuscii_jezik => "nj",
