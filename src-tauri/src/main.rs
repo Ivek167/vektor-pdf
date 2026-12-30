@@ -188,16 +188,24 @@ fn pokreni_ocr(ulazna_putanja: String, izlazna_putanja_bez_ekstenzije: String, j
     let tesseract_bin = dohvati_tesseract_bin();
     let tessdata_dir = dohvati_tessdata_putanju();
     let mut cmd = Command::new(&tesseract_bin);
-    cmd.arg(&ulazna_putanja).arg(&izlazna_putanja_bez_ekstenzije).arg("-l").arg(&jezik).arg("pdf");
+
     if tessdata_dir.exists() {
         cmd.arg("--tessdata-dir").arg(&tessdata_dir);
     }
+
+    cmd.arg(&ulazna_putanja)
+        .arg(&izlazna_putanja_bez_ekstenzije)
+        .arg("-l")
+        .arg(&jezik)
+        .arg("pdf");
+
     let output = cmd.output().map_err(|e| format!("Tesseract greška: {}", e))?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr).into_owned());
     }
     Ok("Pretraživi OCR PDF je uspješno spremljen!".into())
 }
+
 fn preslovi_tekst(tekst: &str, jezik: &str) -> String {
     let chars: Vec<char> = tekst.chars().collect();
     let mut izlaz = String::with_capacity(tekst.len());
