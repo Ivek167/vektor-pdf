@@ -425,18 +425,17 @@ fn ugradi_unicode_font(doc: &mut Document, naziv_fonta: &str) -> (ObjectId, &'st
     type0.set("ToUnicode", to_unicode_id);
     (doc.add_object(Object::Dictionary(type0)), font_bytes)
 }
-fn dodaj_font_u_resurse_stranice(doc: &mut Document, page_id: ObjectId, font_key: &[u8], font_id: ObjectId) {
-    let res_ref = doc.get_object(page_id)
-        .and_then(Object::as_dict).ok()
-        .and_then(|d| d.get(b"Resources").ok())
-        .and_then(|o| o.as_reference().ok());
+fn dodaj_font_u_resurse_objekta(doc: &mut Document, target_id: ObjectId, font_key: &[u8], font_id: ObjectId) {
+    let dict_opt = match doc.get_object(target_id) {
+        Ok(Object::Dictionary(d)) => Some(d),
+        Ok(Object::Stream(s)) => Some(&s.dict),
+        _ => None,
+    };
+    let res_ref = dict_opt.and_then(|d| d.get(b"Resources").ok()).and_then(|o| o.as_reference().ok());
 
     if let Some(r_id) = res_ref {
-        let font_ref = doc.get_object(r_id)
-            .and_then(Object::as_dict).ok()
-            .and_then(|d| d.get(b"Font").ok())
-            .and_then(|o| o.as_reference().ok());
-
+        let font_ref = doc.get_object(r_id).and_then(Object::as_dict).ok()
+            .and_then(|d| d.get(b"Font").ok()).and_then(|o| o.as_reference().ok());
         if let Some(f_id) = font_ref {
             if let Ok(f_dict) = doc.get_object_mut(f_id).and_then(Object::as_dict_mut) {
                 f_dict.set(font_key, Object::Reference(font_id));
@@ -448,124 +447,191 @@ fn dodaj_font_u_resurse_stranice(doc: &mut Document, page_id: ObjectId, font_key
                 r_dict.set("Font", dictionary! { font_key => Object::Reference(font_id) });
             }
         }
-    } else if let Ok(p_dict) = doc.get_object_mut(page_id).and_then(Object::as_dict_mut) {
-        let font_ref = p_dict.get(b"Resources")
-            .and_then(Object::as_dict).ok()
-            .and_then(|r| r.get(b"Font").ok())
-            .and_then(|o| o.as_reference().ok());
-
+    } else {
+        let font_ref = match doc.get_object(target_id) {
+            Ok(Object::Dictionary(d)) => d.get(b"Font").ok().and_then(|o| o.as_reference().ok()),
+            _ => None,
+        };
         if let Some(f_id) = font_ref {
             if let Ok(f_dict) = doc.get_object_mut(f_id).and_then(Object::as_dict_mut) {
                 f_dict.set(font_key, Object::Reference(font_id));
             }
-        } else if let Ok(r_dict) = p_dict.get_mut(b"Resources").and_then(Object::as_dict_mut) {
-            if let Ok(f_dict) = r_dict.get_mut(b"Font").and_then(Object::as_dict_mut) {
-                f_dict.set(font_key, Object::Reference(font_id));
-            } else {
-                r_dict.set("Font", dictionary! { font_key => Object::Reference(font_id) });
+        } else {
+            let mut_dict_opt = match doc.get_object_mut(target_id) {
+                Ok(Object::Dictionary(d)) => Some(d),
+                Ok(Object::Stream(s)) => Some(&mut s.dict),
+                _ => None,
+            };
+            if let Some(d) = mut_dict_opt {
+                if let Ok(r_dict) = d.get_mut(b"Resources").and_then(Object::as_dict_mut) {
+                    if let Ok(f_dict) = r_dict.get_mut(b"Font").and_then(Object::as_dict_mut) {
+                        f_dict.set(font_key, Object::Reference(font_id));
+                    } else {
+                        r_dict.set("Font", dictionary! { font_key => Object::Reference(font_id) });
+                    }
+                } else {
+                    d.set("Resources", dictionary! { "Font" => dictionary! { font_key => Object::Reference(font_id) } });
+                }
             }
         }
     }
 }
+fn pretvori_operacije(
+    operacije: &[Operation],
+    font_encodings: &HashMap<Vec<u8>, Encoding>,
+    font_tounicode: &HashMap<Vec<u8>, HashMap<u16, String>>,
+    novi_font_kljuc: &[u8],
+    jezik: &str,
+    font_bytes: &[u8],
+) -> (Vec<Operation>, bool) {
+    let mut aktivni_enc: Option<&Encoding> = None;
+    let mut aktivni_tu: Option<&HashMap<u16, String>> = None;
+    let mut nove_op = Vec::with_capacity(operacije.len());
+    let mut promijenjeno = false;
+
+    for op in operacije {
+        match op.operator.as_str() {
+            "Tf" => {
+                if let Some(Object::Name(ime)) = op.operands.first() {
+                    aktivni_enc = font_encodings.get(ime);
+                    aktivni_tu = font_tounicode.get(ime);
+                }
+                let vel = op.operands.get(1).cloned().unwrap_or(Object::Real(11.0));
+                nove_op.push(Operation::new("Tf", vec![Object::Name(novi_font_kljuc.to_vec()), vel]));
+                nove_op.push(Operation::new("Tz", vec![Object::Integer(92)]));
+            }
+            "Tj" => {
+                if let Some(Object::String(bytes, _)) = op.operands.last() {
+                    let cir = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
+                    let lat = preslovi_tekst(&cir, jezik);
+                    let gid = tekst_u_gid_bajtove(&lat, font_bytes);
+                    nove_op.push(Operation::new("Tj", vec![Object::String(gid, StringFormat::Hexadecimal)]));
+                    promijenjeno = true;
+                }
+            }
+            "'" | "\"" => {
+                let mut kopija = op.clone();
+                if let Some(Object::String(bytes, _)) = kopija.operands.last_mut() {
+                    let cir = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
+                    let lat = preslovi_tekst(&cir, jezik);
+                    *bytes = tekst_u_gid_bajtove(&lat, font_bytes);
+                    promijenjeno = true;
+                }
+                nove_op.push(kopija);
+            }
+            "TJ" => {
+                if let Some(Object::Array(arr)) = op.operands.first() {
+                    let mut novi_arr = Vec::with_capacity(arr.len());
+                    for item in arr {
+                        if let Object::String(bytes, _) = item {
+                            let cir = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
+                            let lat = preslovi_tekst(&cir, jezik);
+                            let gid = tekst_u_gid_bajtove(&lat, font_bytes);
+                            novi_arr.push(Object::String(gid, StringFormat::Hexadecimal));
+                            promijenjeno = true;
+                        } else {
+                            novi_arr.push(item.clone());
+                        }
+                    }
+                    nove_op.push(Operation::new("TJ", vec![Object::Array(novi_arr)]));
+                }
+            }
+            _ => nove_op.push(op.clone()),
+        }
+    }
+    (nove_op, promijenjeno)
+}
 #[tauri::command]
 fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezik: String, odabrani_font: String) -> Result<String, String> {
     let mut doc = Document::load(&ulazna_putanja).map_err(|e| format!("Greška pri otvaranju: {}", e))?;
-    let stranice = doc.get_pages();
-    if stranice.is_empty() {
+    if doc.get_pages().is_empty() {
         return Err("PDF nema stranica.".into());
     }
 
     let (font_id, font_bytes) = ugradi_unicode_font(&mut doc, &odabrani_font);
     let novi_font_kljuc = b"FVektorLat";
+    let mut svi_fontovi_id: Vec<(Vec<u8>, ObjectId)> = Vec::new();
 
-    for (_, page_id) in stranice {
-        let mut izmijenjen_sadrzaj = None;
-
-        if let Ok(fonts) = doc.get_page_fonts(page_id) {
-            let mut font_encodings: HashMap<Vec<u8>, Encoding> = HashMap::new();
-            let mut font_tounicode: HashMap<Vec<u8>, HashMap<u16, String>> = HashMap::new();
-
-            for (ime, font_dict) in &fonts {
-                if let Ok(enc) = font_dict.get_font_encoding(&doc) {
-                    font_encodings.insert(ime.clone(), enc);
-                }
-                let tu = ucitaj_tounicode_tablicu(&doc, font_dict);
-                if !tu.is_empty() {
-                    font_tounicode.insert(ime.clone(), tu);
-                }
-            }
-
-            if let Ok(mut content) = doc.get_and_decode_page_content(page_id) {
-                let mut aktivni_enc: Option<&Encoding> = None;
-                let mut aktivni_tu: Option<&HashMap<u16, String>> = None;
-                let mut nove_operacije: Vec<Operation> = Vec::with_capacity(content.operations.len());
-
-                for op in &content.operations {
-                    match op.operator.as_str() {
-                        "Tf" => {
-                            if let Some(Object::Name(ime)) = op.operands.first() {
-                                aktivni_enc = font_encodings.get(ime);
-                                aktivni_tu = font_tounicode.get(ime);
-                            }
-                            let velicina = op.operands.get(1).cloned().unwrap_or(Object::Real(11.0));
-                            nove_operacije.push(Operation::new("Tf", vec![Object::Name(novi_font_kljuc.to_vec()), velicina]));
-                            nove_operacije.push(Operation::new("Tz", vec![Object::Integer(92)]));
+    for obj in doc.objects.values() {
+        let dict_opt = match obj {
+            Object::Dictionary(d) => Some(d),
+            Object::Stream(s) => Some(&s.dict),
+            _ => None,
+        };
+        if let Some(dict) = dict_opt {
+            let res_opt = match dict.get(b"Resources") {
+                Ok(Object::Reference(r_id)) => doc.get_object(*r_id).and_then(Object::as_dict).ok(),
+                Ok(Object::Dictionary(d)) => Some(d),
+                _ => None,
+            };
+            if let Some(res) = res_opt {
+                let f_dict_opt = match res.get(b"Font") {
+                    Ok(Object::Reference(f_id)) => doc.get_object(*f_id).and_then(Object::as_dict).ok(),
+                    Ok(Object::Dictionary(d)) => Some(d),
+                    _ => None,
+                };
+                if let Some(f_dict) = f_dict_opt {
+                    for (ime, val) in f_dict.iter() {
+                        if let Ok(fid) = val.as_reference() {
+                            svi_fontovi_id.push((ime.clone(), fid));
                         }
-                        "Tj" => {
-                            if let Some(Object::String(bytes, _)) = op.operands.last() {
-                                let cir = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
-                                let lat = preslovi_tekst(&cir, &jezik);
-                                let gid_bajtovi = tekst_u_gid_bajtove(&lat, font_bytes);
-                                nove_operacije.push(Operation::new("Tj", vec![Object::String(gid_bajtovi, StringFormat::Hexadecimal)]));
-                            }
-                        }
-
-                        "'" | "\"" => {
-                            let mut novi_op = op.clone();
-                            if let Some(Object::String(bytes, _)) = novi_op.operands.last_mut() {
-                                let cir = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
-                                let lat = preslovi_tekst(&cir, &jezik);
-                                *bytes = tekst_u_gid_bajtove(&lat, font_bytes);
-                            }
-                            nove_operacije.push(novi_op);
-                        }
-                        "TJ" => {
-                            if let Some(Object::Array(arr)) = op.operands.first() {
-                                let mut novi_arr = Vec::with_capacity(arr.len());
-                                for item in arr {
-                                    match item {
-                                        Object::String(bytes, _) => {
-                                            let cir = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
-                                            let lat = preslovi_tekst(&cir, &jezik);
-                                            let gid_bajtovi = tekst_u_gid_bajtove(&lat, font_bytes);
-                                            novi_arr.push(Object::String(gid_bajtovi, StringFormat::Hexadecimal));
-                                        }
-                                        ostalo => novi_arr.push(ostalo.clone()),
-                                    }
-                                }
-                                nove_operacije.push(Operation::new("TJ", vec![Object::Array(novi_arr)]));
-                            }
-                        }
-                        _ => nove_operacije.push(op.clone()),
                     }
                 }
+            }
+        }
+    }
 
-                content.operations = nove_operacije;
-                if let Ok(encoded) = content.encode() {
-                    izmijenjen_sadrzaj = Some(encoded);
+    let svi_idjevi: Vec<ObjectId> = doc.objects.keys().copied().collect();
+    for obj_id in svi_idjevi {
+        let mut izmijenjen_sadrzaj = None;
+        let je_stranica = doc.get_object(obj_id).and_then(Object::as_dict)
+            .map(|d| d.get(b"Type").and_then(Object::as_name).map(|n| n == b"Page").unwrap_or(false))
+            .unwrap_or(false);
+
+        let content_res = if je_stranica {
+            doc.get_and_decode_page_content(obj_id)
+        } else if let Ok(stream) = doc.get_object(obj_id).and_then(Object::as_stream) {
+            let je_form = stream.dict.get(b"Subtype").and_then(Object::as_name).map(|n| n == b"Form").unwrap_or(false);
+            if je_form {
+                let raw = stream.decompressed_content().unwrap_or_else(|_| stream.content.clone());
+                lopdf::content::Content::decode(&raw)
+            } else {
+                Err(lopdf::Error::Type)
+            }
+        } else {
+            Err(lopdf::Error::Type)
+        };
+
+        if let Ok(mut content) = content_res {
+            let mut font_encodings: HashMap<Vec<u8>, Encoding> = HashMap::new();
+            let mut font_tounicode: HashMap<Vec<u8>, HashMap<u16, String>> = HashMap::new();
+            for (ime, fid) in &svi_fontovi_id {
+                if let Ok(fdict) = doc.get_object(*fid).and_then(Object::as_dict) {
+                    if let Ok(enc) = fdict.get_font_encoding(&doc) { font_encodings.insert(ime.clone(), enc); }
+                    let tu = ucitaj_tounicode_tablicu(&doc, fdict);
+                    if !tu.is_empty() { font_tounicode.insert(ime.clone(), tu); }
                 }
+            }
+            let (nove_op, promijenjeno) = pretvori_operacije(&content.operations, &font_encodings, &font_tounicode, novi_font_kljuc, &jezik, font_bytes);
+            if promijenjeno {
+                content.operations = nove_op;
+                if let Ok(encoded) = content.encode() { izmijenjen_sadrzaj = Some(encoded); }
             }
         }
 
         if let Some(encoded) = izmijenjen_sadrzaj {
-            dodaj_font_u_resurse_stranice(&mut doc, page_id, novi_font_kljuc, font_id);
-            let _ = doc.change_page_content(page_id, encoded);
+            dodaj_font_u_resurse_objekta(&mut doc, obj_id, novi_font_kljuc, font_id);
+            if je_stranica {
+                let _ = doc.change_page_content(obj_id, encoded);
+            } else if let Ok(stream) = doc.get_object_mut(obj_id).and_then(Object::as_stream_mut) {
+                stream.set_plain_content(encoded);
+            }
         }
     }
 
     doc.compress();
     doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
-    Ok("PDF je uspješno preslovljen na latinicu uz očuvan raspored i slike!".into())
+    Ok("PDF je uspješno preslovljen na latinicu!".into())
 }
 
 fn main() {
@@ -579,4 +645,3 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("Greška pri pokretanju aplikacije");
 }
-
