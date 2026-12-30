@@ -559,6 +559,37 @@ fn pretvori_operacije(
     }
     (nove_op, promijenjeno)
 }
+fn dohvati_fontove_objekta(doc: &Document, obj_id: ObjectId) -> Vec<(Vec<u8>, ObjectId)> {
+    let mut rezultat = Vec::new();
+    let dict_opt = match doc.get_object(obj_id) {
+        Ok(Object::Dictionary(d)) => Some(d),
+        Ok(Object::Stream(s)) => Some(&s.dict),
+        _ => None,
+    };
+    let Some(dict) = dict_opt else { return rezultat; };
+
+    let res_opt = match dict.get(b"Resources") {
+        Ok(Object::Reference(r_id)) => doc.get_object(*r_id).and_then(Object::as_dict).ok(),
+        Ok(Object::Dictionary(d)) => Some(d),
+        _ => None,
+    };
+    let Some(res) = res_opt else { return rezultat; };
+
+    let f_dict_opt = match res.get(b"Font") {
+        Ok(Object::Reference(f_id)) => doc.get_object(*f_id).and_then(Object::as_dict).ok(),
+        Ok(Object::Dictionary(d)) => Some(d),
+        _ => None,
+    };
+    if let Some(f_dict) = f_dict_opt {
+        for (ime, val) in f_dict.iter() {
+            if let Ok(fid) = val.as_reference() {
+                rezultat.push((ime.clone(), fid));
+            }
+        }
+    }
+    rezultat
+}
+
 #[tauri::command]
 fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezik: String, odabrani_font: String) -> Result<String, String> {
     let mut doc = Document::load(&ulazna_putanja).map_err(|e| format!("Greška pri otvaranju: {}", e))?;
@@ -568,39 +599,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
 
     let (font_id, font_bytes) = ugradi_unicode_font(&mut doc, &odabrani_font);
     let novi_font_kljuc = b"FVektorLat";
-    let mut svi_fontovi_id: Vec<(Vec<u8>, ObjectId)> = Vec::new();
-
-    for obj in doc.objects.values() {
-        let dict_opt = match obj {
-            Object::Dictionary(d) => Some(d),
-            Object::Stream(s) => Some(&s.dict),
-            _ => None,
-        };
-        if let Some(dict) = dict_opt {
-            let res_opt = match dict.get(b"Resources") {
-                Ok(Object::Reference(r_id)) => doc.get_object(*r_id).and_then(Object::as_dict).ok(),
-                Ok(Object::Dictionary(d)) => Some(d),
-                _ => None,
-            };
-            if let Some(res) = res_opt {
-                let f_dict_opt = match res.get(b"Font") {
-                    Ok(Object::Reference(f_id)) => doc.get_object(*f_id).and_then(Object::as_dict).ok(),
-                    Ok(Object::Dictionary(d)) => Some(d),
-                    _ => None,
-                };
-                if let Some(f_dict) = f_dict_opt {
-                    for (ime, val) in f_dict.iter() {
-                        if let Ok(fid) = val.as_reference() {
-                            svi_fontovi_id.push((ime.clone(), fid));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     let mut izmijenjeno_blokova = 0;
-    let mut dijagnostika = String::new();
     let svi_idjevi: Vec<ObjectId> = doc.objects.keys().copied().collect();
 
     for obj_id in svi_idjevi {
@@ -610,16 +609,12 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
             .unwrap_or(false);
 
         let content_res = if je_stranica {
-            let r = doc.get_and_decode_page_content(obj_id);
-            if let Err(ref e) = r { dijagnostika = format!("ErrPage: {}", e); }
-            r
+            doc.get_and_decode_page_content(obj_id)
         } else if let Ok(stream) = doc.get_object(obj_id).and_then(Object::as_stream) {
             let je_form = stream.dict.get(b"Subtype").and_then(Object::as_name).map(|n| n == b"Form").unwrap_or(false);
             if je_form {
                 let raw = stream.decompressed_content().unwrap_or_else(|_| stream.content.clone());
-                let r = lopdf::content::Content::decode(&raw);
-                if let Err(ref e) = r { dijagnostika = format!("ErrForm: {}", e); }
-                r
+                lopdf::content::Content::decode(&raw)
             } else {
                 Err(lopdf::Error::Type)
             }
@@ -628,22 +623,30 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
         };
 
         if let Ok(mut content) = content_res {
+            let lokalni_fontovi = dohvati_fontove_objekta(&doc, obj_id);
             let mut font_encodings: HashMap<Vec<u8>, Encoding> = HashMap::new();
             let mut font_tounicode: HashMap<Vec<u8>, HashMap<u16, String>> = HashMap::new();
-            for (ime, fid) in &svi_fontovi_id {
+
+            for (ime, fid) in &lokalni_fontovi {
                 if let Ok(fdict) = doc.get_object(*fid).and_then(Object::as_dict) {
-                    if let Ok(enc) = fdict.get_font_encoding(&doc) { font_encodings.insert(ime.clone(), enc); }
+                    if let Ok(enc) = fdict.get_font_encoding(&doc) {
+                        font_encodings.insert(ime.clone(), enc);
+                    }
                     let tu = ucitaj_tounicode_tablicu(&doc, fdict);
-                    if !tu.is_empty() { font_tounicode.insert(ime.clone(), tu); }
+                    if !tu.is_empty() {
+                        font_tounicode.insert(ime.clone(), tu);
+                    }
                 }
             }
-            if dijagnostika.is_empty() {
-                dijagnostika = format!("Op:{}, TU:{}", content.operations.len(), font_tounicode.len());
-            }
-            let (nove_op, promijenjeno) = pretvori_operacije(&content.operations, &font_encodings, &font_tounicode, novi_font_kljuc, &jezik, font_bytes);
+
+            let (nove_op, promijenjeno) = pretvori_operacije(
+                &content.operations, &font_encodings, &font_tounicode, novi_font_kljuc, &jezik, font_bytes
+            );
             if promijenjeno {
                 content.operations = nove_op;
-                if let Ok(encoded) = content.encode() { izmijenjen_sadrzaj = Some(encoded); }
+                if let Ok(encoded) = content.encode() {
+                    izmijenjen_sadrzaj = Some(encoded);
+                }
             }
         }
 
@@ -660,7 +663,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
 
     doc.compress();
     doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
-    Ok(format!("Gotovo! Fontovi:{}, Blokovi:{}, Info:[{}]", svi_fontovi_id.len(), izmijenjeno_blokova, dijagnostika))
+    Ok(format!("PDF uspješno preslovljen! (Obrađeno blokova: {})", izmijenjeno_blokova))
 }
 
 fn main() {
