@@ -479,13 +479,13 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
     let novi_font_kljuc = b"FVektorLat";
 
     for (_, page_id) in stranice {
-        let mut font_encodings: HashMap<Vec<u8>, Encoding> = HashMap::new();
+        let mut font_encodings: HashMap<Vec<u8>, Encoding<'static>> = HashMap::new();
         let mut font_tounicode: HashMap<Vec<u8>, HashMap<u16, String>> = HashMap::new();
 
         if let Ok(fonts) = doc.get_page_fonts(page_id) {
             for (ime, font_dict) in &fonts {
                 if let Ok(enc) = font_dict.get_font_encoding(&doc) {
-                    font_encodings.insert(ime.clone(), enc);
+                    font_encodings.insert(ime.clone(), enc.to_owned());
                 }
                 let tu = ucitaj_tounicode_tablicu(&doc, font_dict);
                 if !tu.is_empty() {
@@ -520,6 +520,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
                             nove_operacije.push(Operation::new("Tj", vec![Object::String(gid_bajtovi, StringFormat::Hexadecimal)]));
                         }
                     }
+
                     "'" | "\"" => {
                         let mut novi_op = op.clone();
                         if let Some(Object::String(bytes, _)) = novi_op.operands.last_mut() {
