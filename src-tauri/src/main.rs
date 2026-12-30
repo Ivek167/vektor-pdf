@@ -501,6 +501,7 @@ fn pretvori_operacije(
     novi_font_kljuc: &[u8],
     jezik: &str,
     font_bytes: &[u8],
+    uzorak_log: &mut String,
 ) -> (Vec<Operation>, bool) {
     let mut aktivni_enc: Option<&Encoding> = None;
     let mut aktivni_tu: Option<&HashMap<u16, String>> = None;
@@ -522,6 +523,9 @@ fn pretvori_operacije(
                 if let Some(Object::String(bytes, _)) = op.operands.last() {
                     let cir = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
                     let lat = preslovi_tekst(&cir, jezik);
+                    if uzorak_log.len() < 40 && !cir.trim().is_empty() {
+                        uzorak_log.push_str(&format!("[{}->{}]", cir.trim(), lat.trim()));
+                    }
                     let gid = tekst_u_gid_bajtove(&lat, font_bytes);
                     nove_op.push(Operation::new("Tj", vec![Object::String(gid, StringFormat::Hexadecimal)]));
                     promijenjeno = true;
@@ -544,6 +548,9 @@ fn pretvori_operacije(
                         if let Object::String(bytes, _) = item {
                             let cir = dekodiraj_pdf_bajtove(aktivni_tu, aktivni_enc, bytes);
                             let lat = preslovi_tekst(&cir, jezik);
+                            if uzorak_log.len() < 40 && !cir.trim().is_empty() {
+                                uzorak_log.push_str(&format!("[{}->{}]", cir.trim(), lat.trim()));
+                            }
                             let gid = tekst_u_gid_bajtove(&lat, font_bytes);
                             novi_arr.push(Object::String(gid, StringFormat::Hexadecimal));
                             promijenjeno = true;
@@ -559,6 +566,7 @@ fn pretvori_operacije(
     }
     (nove_op, promijenjeno)
 }
+
 fn dohvati_fontove_objekta(doc: &Document, obj_id: ObjectId) -> Vec<(Vec<u8>, ObjectId)> {
     let mut rezultat = Vec::new();
     let dict_opt = match doc.get_object(obj_id) {
@@ -599,7 +607,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
 
     let (font_id, font_bytes) = ugradi_unicode_font(&mut doc, &odabrani_font);
     let novi_font_kljuc = b"FVektorLat";
-    let mut izmijenjeno_blokova = 0;
+    let mut uzorak_log = String::new();
     let svi_idjevi: Vec<ObjectId> = doc.objects.keys().copied().collect();
 
     for obj_id in svi_idjevi {
@@ -640,7 +648,7 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
             }
 
             let (nove_op, promijenjeno) = pretvori_operacije(
-                &content.operations, &font_encodings, &font_tounicode, novi_font_kljuc, &jezik, font_bytes
+                &content.operations, &font_encodings, &font_tounicode, novi_font_kljuc, &jezik, font_bytes, &mut uzorak_log
             );
             if promijenjeno {
                 content.operations = nove_op;
@@ -657,13 +665,12 @@ fn preslovi_pdf_u_novi_pdf(ulazna_putanja: String, izlazna_putanja: String, jezi
             } else if let Ok(stream) = doc.get_object_mut(obj_id).and_then(Object::as_stream_mut) {
                 stream.set_plain_content(encoded);
             }
-            izmijenjeno_blokova += 1;
         }
     }
 
     doc.compress();
     doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
-    Ok(format!("PDF uspješno preslovljen! (Obrađeno blokova: {})", izmijenjeno_blokova))
+    Ok(format!("Gotovo! Uzorak: {}", uzorak_log))
 }
 
 fn main() {
@@ -677,3 +684,4 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("Greška pri pokretanju aplikacije");
 }
+
