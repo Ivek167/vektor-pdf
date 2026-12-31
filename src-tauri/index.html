@@ -65,12 +65,12 @@
     </div>
   </header>
 
-
   <div class="tabs">
     <button class="tab-btn active" onclick="otvoriTab('tabSpoji', this)">1. Spoji PDF</button>
     <button class="tab-btn" onclick="otvoriTab('tabStranice', this)">2. Uredi stranice</button>
     <button class="tab-btn" onclick="otvoriTab('tabOcr', this)">3. OCR (Pretraživi PDF)</button>
     <button class="tab-btn" onclick="otvoriTab('tabCirLat', this)">4. Ćirilica → Latinica</button>
+    <button class="tab-btn" onclick="otvoriTab('tabKompresija', this)">5. Kompresija PDF-a</button>
   </div>
 
   <main>
@@ -81,8 +81,9 @@
       <ul id="listaSpajanje" class="file-list"></ul>
       <button class="action" onclick="izvrsiSpajanje()">Spoji i spremi novi PDF</button>
     </div>
+
     <div id="tabStranice" class="panel">
-      <h2>Brisanje i promjena redoslijeda stranica</h2>
+      <h2>Brisanje, rotacija i promjena redoslijeda stranica</h2>
       <button class="secondary" onclick="odaberiPdfZaStranice()">Odaberi PDF dokument</button>
       <span id="nazivPdfStranice" style="color: var(--muted); font-size: 0.9rem;"></span>
       <div id="gridStranica" class="pages-grid"></div>
@@ -139,9 +140,24 @@
 
       <button class="action" onclick="izvrsiPreslovljavanje()">Preslovi u novi latinični PDF</button>
     </div>
+
+    <div id="tabKompresija" class="panel">
+      <h2>Smanjenje veličine PDF datoteke (Kompresija)</h2>
+      <button class="secondary" onclick="odaberiPdfZaKompresiju()">Odaberi PDF dokument</button>
+      <span id="nazivPdfKompresija" style="color: var(--muted); font-size: 0.9rem;"></span>
+
+      <label for="razinaKompresije">Razina kompresije:</label>
+      <select id="razinaKompresije">
+        <option value="struktura">Lagana (samo optimizacija strukture, zadržava tekst i vektore)</option>
+        <option value="srednja" selected>Srednja (150 DPI – optimalno za skenirane dokumente)</option>
+        <option value="jaka">Jaka (100 DPI – najmanja veličina datoteke)</option>
+      </select>
+
+      <button class="action" onclick="izvrsiKompresiju()">Komprimiraj i spremi PDF</button>
+    </div>
   </main>
   <div id="statusBar">Spremno za rad.</div>
-    <script>
+  <script>
     const { invoke } = window.__TAURI__.core;
     const { open, save } = window.__TAURI__.dialog;
 
@@ -173,7 +189,6 @@
       document.getElementById(id).classList.add('active');
       btn.classList.add('active');
     }
-
     let putanjeSpajanje = [];
     async function odaberiPdfoveZaSpajanje() {
       const odabrano = await open({ multiple: true, filters: [{ name: 'PDF', extensions: ['pdf'] }] });
@@ -214,6 +229,7 @@
         postaviStatus(res);
       } catch (e) { postaviStatus('Greška: ' + e, true); }
     }
+
     let pdfStranicePutanja = '';
     let redoslijedStranica = [];
     async function odaberiPdfZaStranice() {
@@ -223,20 +239,25 @@
         pdfStranicePutanja = putanja;
         document.getElementById('nazivPdfStranice').textContent = putanja;
         const broj = await invoke('dohvati_broj_stranica', { putanja });
-        redoslijedStranica = Array.from({ length: broj }, (_, i) => i + 1);
+        redoslijedStranica = Array.from({ length: broj }, (_, i) => ({ broj: i + 1, rotacija: 0 }));
         osvjeziGridStranica();
         postaviStatus(`Učitano ${broj} stranica.`);
       } catch (e) { postaviStatus('Greška pri učitavanju stranica: ' + e, true); }
     }
     function osvjeziGridStranica() {
       const grid = document.getElementById('gridStranica');
-      grid.innerHTML = redoslijedStranica.map((br, idx) => `
+      grid.innerHTML = redoslijedStranica.map((st, idx) => `
         <div class="page-chip">
-          <span>Str. ${br}</span>
+          <span>Str. ${st.broj}${st.rotacija ? ` (${st.rotacija}°)` : ''}</span>
+          <button title="Rotiraj +90°" onclick="rotirajStranicu(${idx})">↻</button>
           <button onclick="pomakniStranicu(${idx}, -1)">◀</button>
           <button onclick="pomakniStranicu(${idx}, 1)">▶</button>
           <button onclick="redoslijedStranica.splice(${idx},1);osvjeziGridStranica()">✕</button>
         </div>`).join('');
+    }
+    function rotirajStranicu(idx) {
+      redoslijedStranica[idx].rotacija = (redoslijedStranica[idx].rotacija + 90) % 360;
+      osvjeziGridStranica();
     }
     function pomakniStranicu(idx, smjer) {
       const noviIdx = idx + smjer;
@@ -255,6 +276,7 @@
         postaviStatus(res);
       } catch (e) { postaviStatus('Greška: ' + e, true); }
     }
+
     let pdfOcrPutanja = '';
     async function ucitajOcrJezike() {
       try {
@@ -299,6 +321,23 @@
       try {
         postaviStatus('Preslovljavanje u tijeku...');
         const res = await invoke('preslovi_pdf_u_novi_pdf', { ulaznaPutanja: pdfCirLatPutanja, izlaznaPutanja: izlaz, jezik, odabraniFont, sirinaTeksta });
+        postaviStatus(res);
+      } catch (e) { postaviStatus('Greška: ' + e, true); }
+    }
+
+    let pdfKompresijaPutanja = '';
+    async function odaberiPdfZaKompresiju() {
+      const putanja = izvuciPutanju(await open({ filters: [{ name: 'PDF', extensions: ['pdf'] }] }));
+      if (putanja) { pdfKompresijaPutanja = putanja; document.getElementById('nazivPdfKompresija').textContent = putanja; }
+    }
+    async function izvrsiKompresiju() {
+      if (!pdfKompresijaPutanja) return postaviStatus('Odaberite PDF za kompresiju!', true);
+      const izlaz = izvuciPutanju(await save({ filters: [{ name: 'PDF', extensions: ['pdf'] }], defaultPath: 'komprimirano.pdf' }));
+      if (!izlaz) return;
+      const razina = document.getElementById('razinaKompresije').value;
+      try {
+        postaviStatus('Kompresija u tijeku, pričekajte...');
+        const res = await invoke('komprimiraj_pdf', { ulaznaPutanja: pdfKompresijaPutanja, izlaznaPutanja: izlaz, razina });
         postaviStatus(res);
       } catch (e) { postaviStatus('Greška: ' + e, true); }
     }
