@@ -27,6 +27,7 @@ fn dohvati_bajtove_fonta(naziv: &str) -> &'static [u8] {
         _ => FONT_DEJAVU_SANS,
     }
 }
+
 fn pronadji_alat(win_ime: &str, lin_ime: &str) -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -91,7 +92,6 @@ fn spoji_pdfove(ulazne_putanje: Vec<String>, izlazna_putanja: String) -> Result<
         max_id = doc.max_id + 1;
 
         for (_, object_id) in doc.get_pages() {
-            // Skupljamo naslijeđene atribute (Resources, MediaBox, CropBox, Rotate) s nadređenih Pages čvorova
             let mut naslijedjeno = lopdf::Dictionary::new();
             let mut tren_id = Some(object_id);
             while let Some(id) = tren_id {
@@ -124,7 +124,7 @@ fn spoji_pdfove(ulazne_putanje: Vec<String>, izlazna_putanja: String) -> Result<
 
     let mut final_doc = Document::with_version("1.5");
     final_doc.objects = documents_objects;
-    final_doc.max_id = max_id; // KLJUČNO: sprječava prepisivanje postojećih objekata
+    final_doc.max_id = max_id;
 
     let pages_id = final_doc.new_object_id();
     let mut kids = Vec::new();
@@ -152,9 +152,18 @@ fn spoji_pdfove(ulazne_putanje: Vec<String>, izlazna_putanja: String) -> Result<
     final_doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
     Ok("PDF datoteke su uspješno spojene!".into())
 }
+#[derive(serde::Deserialize)]
+struct StranicaUredjivanje {
+    broj: u32,
+    rotacija: i64,
+}
 
 #[tauri::command]
-fn uredi_stranice_pdfa(ulazna_putanja: String, izlazna_putanja: String, novi_redoslijed: Vec<u32>) -> Result<String, String> {
+fn uredi_stranice_pdfa(
+    ulazna_putanja: String,
+    izlazna_putanja: String,
+    novi_redoslijed: Vec<StranicaUredjivanje>,
+) -> Result<String, String> {
     if novi_redoslijed.is_empty() {
         return Err("Niste odabrali nijednu stranicu.".into());
     }
@@ -162,8 +171,27 @@ fn uredi_stranice_pdfa(ulazna_putanja: String, izlazna_putanja: String, novi_red
     let sve_stranice = doc.get_pages();
     let mut novi_kids = Vec::new();
 
-    for br in &novi_redoslijed {
-        if let Some(&page_id) = sve_stranice.get(br) {
+    for stavka in &novi_redoslijed {
+        if let Some(&page_id) = sve_stranice.get(&stavka.broj) {
+            if stavka.rotacija != 0 {
+                let mut trenutna_rot = 0i64;
+                let mut tren_id = Some(page_id);
+                while let Some(id) = tren_id {
+                    if let Ok(dict) = doc.get_object(id).and_then(Object::as_dict) {
+                        if let Ok(r) = dict.get(b"Rotate").and_then(Object::as_i64) {
+                            trenutna_rot = r;
+                            break;
+                        }
+                        tren_id = dict.get(b"Parent").and_then(Object::as_reference).ok();
+                    } else {
+                        break;
+                    }
+                }
+                let nova_rot = (trenutna_rot + stavka.rotacija).rem_euclid(360);
+                if let Ok(page_dict) = doc.get_object_mut(page_id).and_then(Object::as_dict_mut) {
+                    page_dict.set("Rotate", nova_rot);
+                }
+            }
             novi_kids.push(Object::Reference(page_id));
         }
     }
@@ -184,7 +212,128 @@ fn uredi_stranice_pdfa(ulazna_putanja: String, izlazna_putanja: String, novi_red
     doc.prune_objects();
     doc.compress();
     doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
-    Ok("Stranice su uspješno uređene i spremljene!".into())
+    Ok("Stranice su uspješno uređene, rotirane i spremljene!".into())
+}
+#[tauri::command]
+fn komprimiraj_pdf(
+    ulazna_putanja: String,
+    izlazna_putanja: String,
+    razina: String,
+) -> Result<String, String> {
+    let pocetna_velicina = fs::metadata(&ulazna_putanja).map(|m| m.len()).unwrap_or(0);
+
+    if razina == "struktura" {
+        let mut doc = Document::load(&ulazna_putanja).map_err(|e| format!("Greška pri otvaranju: {}", e))?;
+        doc.prune_objects();
+        doc.delete_zero_length_streams();
+        doc.compress();
+        doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
+    } else {
+        let dpi = if razina == "jaka" { "100" } else { "150" };
+        let temp_dir = std::env::temp_dir().join("vektor_pdf_kompresija_temp");
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).map_err(|e| format!("Greška privremene mape: {}", e))?;
+
+        let prefix = temp_dir.join("str");
+        let mut ppm_cmd = Command::new(dohvati_pdftoppm_bin());
+        ppm_cmd.arg("-jpeg").arg("-jpegopt").arg("quality=75").arg("-r").arg(dpi).arg(&ulazna_putanja).arg(&prefix);
+        #[cfg(target_os = "windows")]
+        ppm_cmd.creation_flags(0x08000000);
+
+        let ppm_out = ppm_cmd.output().map_err(|e| format!("pdftoppm greška: {}", e))?;
+        if !ppm_out.status.success() {
+            let _ = fs::remove_dir_all(&temp_dir);
+            return Err(String::from_utf8_lossy(&ppm_out.stderr).into_owned());
+        }
+
+        let mut slike: Vec<PathBuf> = fs::read_dir(&temp_dir).map_err(|e| e.to_string())?
+            .flatten().map(|e| e.path())
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("jpg"))
+            .collect();
+        slike.sort();
+
+        if slike.is_empty() {
+            let _ = fs::remove_dir_all(&temp_dir);
+            return Err("Nije uspjela obrada stranica za kompresiju.".into());
+        }
+
+        let mut doc = Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let mut kids = Vec::new();
+
+        for (idx, slika_path) in slike.iter().enumerate() {
+            let img_bytes = fs::read(slika_path).map_err(|e| format!("Greška čitanja slike: {}", e))?;
+            let (w_px, h_px) = procitaj_jpeg_dimenzije(&img_bytes).unwrap_or((1240, 1754));
+            let dpi_f = dpi.parse::<f32>().unwrap_or(150.0);
+            let w_pt = (w_px as f32 * 72.0 / dpi_f).round() as i64;
+            let h_pt = (h_px as f32 * 72.0 / dpi_f).round() as i64;
+
+            let mut img_dict = lopdf::Dictionary::new();
+            img_dict.set("Type", "XObject");
+            img_dict.set("Subtype", "Image");
+            img_dict.set("Width", w_px as i64);
+            img_dict.set("Height", h_px as i64);
+            img_dict.set("ColorSpace", "DeviceRGB");
+            img_dict.set("BitsPerComponent", 8);
+            img_dict.set("Filter", "DCTDecode");
+            let img_id = doc.add_object(lopdf::Stream::new(img_dict, img_bytes));
+
+            let img_ime = format!("Im{}", idx + 1);
+            let sadrzaj = format!("q {} 0 0 {} 0 0 cm /{} Do Q", w_pt, h_pt, img_ime);
+            let content_id = doc.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), sadrzaj.into_bytes()));
+
+            let mut xobj_dict = lopdf::Dictionary::new();
+            xobj_dict.set(img_ime.as_bytes(), Object::Reference(img_id));
+
+            let page_id = doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), w_pt.into(), h_pt.into()],
+                "Resources" => dictionary! { "XObject" => xobj_dict },
+                "Contents" => content_id,
+            });
+            kids.push(Object::Reference(page_id));
+        }
+
+        let _ = fs::remove_dir_all(&temp_dir);
+
+        let mut pages_dict = lopdf::Dictionary::new();
+        pages_dict.set("Type", "Pages");
+        pages_dict.set("Kids", kids.clone());
+        pages_dict.set("Count", kids.len() as i64);
+        doc.objects.insert(pages_id, Object::Dictionary(pages_dict));
+
+        let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog_id);
+        doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
+    }
+
+    let konacna_velicina = fs::metadata(&izlazna_putanja).map(|m| m.len()).unwrap_or(0);
+    let stara_kb = pocetna_velicina as f64 / 1024.0;
+    let nova_kb = konacna_velicina as f64 / 1024.0;
+    let usteda = if pocetna_velicina > 0 && konacna_velicina < pocetna_velicina {
+        ((pocetna_velicina - konacna_velicina) as f64 / pocetna_velicina as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    Ok(format!("Kompresija gotova! {:.1} KB → {:.1} KB (ušteda {:.1}%)", stara_kb, nova_kb, usteda))
+}
+
+fn procitaj_jpeg_dimenzije(data: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 2;
+    while i + 9 < data.len() {
+        if data[i] != 0xFF { break; }
+        let marker = data[i + 1];
+        let len = u16::from_be_bytes([data[i + 2], data[i + 3]]) as usize;
+        if matches!(marker, 0xC0 | 0xC1 | 0xC2) {
+            let h = u16::from_be_bytes([data[i + 5], data[i + 6]]) as u32;
+            let w = u16::from_be_bytes([data[i + 7], data[i + 8]]) as u32;
+            return Some((w, h));
+        }
+        i += 2 + len;
+    }
+    None
 }
 #[tauri::command]
 fn dohvati_dostupne_ocr_jezike() -> Vec<String> {
@@ -424,7 +573,6 @@ fn ucitaj_tounicode_tablicu(doc: &Document, font_dict: &lopdf::Dictionary) -> Ha
     }
     mapa
 }
-
 fn dekodiraj_pdf_bajtove(tounicode: Option<&HashMap<u16, String>>, enc: Option<&Encoding>, bytes: &[u8]) -> String {
     if let Some(mapa) = tounicode {
         if !mapa.is_empty() {
@@ -802,7 +950,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             dohvati_broj_stranica, spoji_pdfove, uredi_stranice_pdfa,
             pokreni_ocr, dohvati_dostupne_ocr_jezike, otvori_tessdata_mapu,
-            uvezi_ocr_jezik, preslovi_pdf_u_novi_pdf
+            uvezi_ocr_jezik, preslovi_pdf_u_novi_pdf, komprimiraj_pdf
         ])
         .run(tauri::generate_context!())
         .expect("Greška pri pokretanju aplikacije");
