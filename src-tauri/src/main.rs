@@ -89,9 +89,33 @@ fn spoji_pdfove(ulazne_putanje: Vec<String>, izlazna_putanja: String) -> Result<
         let mut doc = Document::load(&path).map_err(|e| format!("Greška ({}): {}", path, e))?;
         doc.renumber_objects_with(max_id);
         max_id = doc.max_id + 1;
+
         for (_, object_id) in doc.get_pages() {
-            if let Ok(obj) = doc.get_object(object_id) {
-                documents_pages.insert(pagenum, (object_id, obj.clone()));
+            // Skupljamo naslijeđene atribute (Resources, MediaBox, CropBox, Rotate) s nadređenih Pages čvorova
+            let mut naslijedjeno = lopdf::Dictionary::new();
+            let mut tren_id = Some(object_id);
+            while let Some(id) = tren_id {
+                if let Ok(dict) = doc.get_object(id).and_then(Object::as_dict) {
+                    for kljuc in [b"Resources".as_slice(), b"MediaBox".as_slice(), b"CropBox".as_slice(), b"Rotate".as_slice()] {
+                        if !naslijedjeno.has(kljuc) {
+                            if let Ok(val) = dict.get(kljuc) {
+                                naslijedjeno.set(kljuc, val.clone());
+                            }
+                        }
+                    }
+                    tren_id = dict.get(b"Parent").and_then(Object::as_reference).ok();
+                } else {
+                    break;
+                }
+            }
+
+            if let Ok(mut page_dict) = doc.get_object(object_id).and_then(Object::as_dict).cloned() {
+                for (k, v) in naslijedjeno.iter() {
+                    if !page_dict.has(k) {
+                        page_dict.set(k.clone(), v.clone());
+                    }
+                }
+                documents_pages.insert(pagenum, (object_id, page_dict));
                 pagenum += 1;
             }
         }
@@ -100,15 +124,15 @@ fn spoji_pdfove(ulazne_putanje: Vec<String>, izlazna_putanja: String) -> Result<
 
     let mut final_doc = Document::with_version("1.5");
     final_doc.objects = documents_objects;
+    final_doc.max_id = max_id; // KLJUČNO: sprječava prepisivanje postojećih objekata
+
     let pages_id = final_doc.new_object_id();
     let mut kids = Vec::new();
 
-    for (_, (object_id, object)) in documents_pages {
-        if let Ok(mut dict) = object.as_dict().cloned() {
-            dict.set("Parent", pages_id);
-            final_doc.objects.insert(object_id, Object::Dictionary(dict));
-            kids.push(Object::Reference(object_id));
-        }
+    for (_, (object_id, mut dict)) in documents_pages {
+        dict.set("Parent", pages_id);
+        final_doc.objects.insert(object_id, Object::Dictionary(dict));
+        kids.push(Object::Reference(object_id));
     }
 
     let mut pages_dict = lopdf::Dictionary::new();
@@ -117,12 +141,18 @@ fn spoji_pdfove(ulazne_putanje: Vec<String>, izlazna_putanja: String) -> Result<
     pages_dict.set("Count", (pagenum - 1) as i64);
     final_doc.objects.insert(pages_id, Object::Dictionary(pages_dict));
 
-    let catalog_id = final_doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    let catalog_id = final_doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id
+    });
     final_doc.trailer.set("Root", catalog_id);
+
+    final_doc.prune_objects();
     final_doc.compress();
     final_doc.save(&izlazna_putanja).map_err(|e| format!("Greška pri spremanju: {}", e))?;
     Ok("PDF datoteke su uspješno spojene!".into())
 }
+
 #[tauri::command]
 fn uredi_stranice_pdfa(ulazna_putanja: String, izlazna_putanja: String, novi_redoslijed: Vec<u32>) -> Result<String, String> {
     if novi_redoslijed.is_empty() {
