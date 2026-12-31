@@ -11,9 +11,9 @@
       --text: #f8fafc; --muted: #94a3b8; --border: #334155;
     }
     [data-theme="light"] {
-      --bg: #f1f5f9; --card: #ffffff; --input-bg: #f8fafc;
-      --accent: #2563eb; --accent-hover: #1d4ed8;
-      --text: #0f172a; --muted: #475569; --border: #cbd5e1;
+      --bg: #f4ece1; --card: #faf6f0; --input-bg: #efe5d8;
+      --accent: #8c5a3c; --accent-hover: #70462e;
+      --text: #2c1e16; --muted: #6e5647; --border: #d6c5b3;
     }
     [data-theme="emerald"] {
       --bg: #061814; --card: #0d2b24; --input-bg: #061814;
@@ -21,9 +21,9 @@
       --text: #ecfdf5; --muted: #6ee7b7; --border: #1e4d40;
     }
     [data-theme="purple"] {
-      --bg: #170f29; --card: #251942; --input-bg: #170f29;
-      --accent: #8b5cf6; --accent-hover: #7c3aed;
-      --text: #f5f3ff; --muted: #c4b5fd; --border: #3b2866;
+      --bg: #1c0815; --card: #2d0e22; --input-bg: #1c0815;
+      --accent: #e6007e; --accent-hover: #c2006a;
+      --text: #fdf2f8; --muted: #f472b6; --border: #52193d;
     }
     * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
     body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; transition: background 0.2s, color 0.2s; }
@@ -51,19 +51,20 @@
     #statusBar { background: var(--card); border-top: 1px solid var(--border); padding: 10px 24px; font-size: 0.9rem; color: var(--accent); font-weight: 500; }
   </style>
 </head>
-dy>
+<body>
   <header>
     <h1>Vektor PDF</h1>
     <div class="theme-box">
       <label for="odabirTeme" style="margin: 0;">Tema:</label>
       <select id="odabirTeme" onchange="promijeniTemu(this.value)">
         <option value="dark">Tamna (Plava)</option>
-        <option value="light">Svijetla</option>
+        <option value="light">Svijetlo smeđa</option>
         <option value="emerald">Smaragdna</option>
-        <option value="purple">Ljubičasta</option>
+        <option value="purple">Magenta</option>
       </select>
     </div>
   </header>
+
 
   <div class="tabs">
     <button class="tab-btn active" onclick="otvoriTab('tabSpoji', this)">1. Spoji PDF</button>
